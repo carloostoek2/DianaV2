@@ -316,7 +316,7 @@ def test_fair_share_limits_invariants_and_determinism() -> None:
 # de si el turno ya no espera respuesta escrita; es la señal que cubre las
 # frases que la lista cerrada del candado nunca va a alcanzar. Cualquier otro
 # cambio a _SYSTEM debe actualizar este hash a propósito y explicar por qué aquí.
-_SYSTEM_SHA256_BASE = "0491cc2a1f9666081e123295cd79a4d1a85f7d0700013d42df4e4c72d45abd0e"
+_SYSTEM_SHA256_BASE = "3b3611df17820c75fbf3c331d6dfb65845b495f08ba52019ad8e1b55d7a59801"
 
 
 def _system_for(channel: str, catalog: dict) -> str:

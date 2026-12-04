@@ -113,7 +113,8 @@ NOT_INJECTED = {
 
 @pytest.mark.parametrize(
     ("early_exit", "reason"),
-    [(_saludo, "plantilla_saludo"), (_checkin, "plantilla_checkin_"), (_h4, "pregunta_repetida")],
+    # 2026-11-25: saludo / check-in are no longer early exits (see test below).
+    [(_h4, "pregunta_repetida")],
 )
 async def test_early_exits_trace_match_without_injection(early_exit: Any, reason: str) -> None:
     director, trace, llm = _director(**early_exit())
@@ -126,6 +127,16 @@ async def test_early_exits_trace_match_without_injection(early_exit: Any, reason
     assert trace.get(turn.turn_id, "comprehension")["needs_operacion"] is True  # se necesitaba
     assert trace.get(turn.turn_id, "operacion_match") == NOT_INJECTED
     assert [name for name, _ in llm.calls] == ["generate_structured"]  # solo el Analyst
+
+
+@pytest.mark.parametrize("lane", [_saludo, _checkin])
+async def test_generated_greeting_runs_retrieval_and_injects(lane: Any) -> None:
+    """Saludo / check-in now run the full pipeline, so Operación is injected."""
+    director, trace, _ = _director(**lane())
+    turn = _turn("Hola Lucien, ¿cómo estás?")
+    decision = await director.handle_turn(turn)
+    assert decision.reason == "saludo_generado"
+    assert trace.get(turn.turn_id, "operacion_match")["injected_ids"] == ["lucien"]
 
 
 async def test_full_pipeline_traces_the_injected_ids() -> None:

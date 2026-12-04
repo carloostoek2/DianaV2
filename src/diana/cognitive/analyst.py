@@ -85,10 +85,12 @@ _SYSTEM = (
     "(payment terms, schedule, biography) where those other fields already cover it. "
     # AGENTS §4.26: the Analyst is the only stage that reads the whole turn, so
     # it also answers whether the turn still expects an answer.
-    "suggested_no_reply: set true ONLY when the turn as a whole expects no written "
-    "reply — a farewell (adiós, bye, hasta luego, buenas noches, pasa buen día, que "
-    "descanses), a bare acknowledgement or thanks (ok, va, listo, gracias, qué bueno, "
-    "muy bien), or a closing line that asks for nothing. With a numbered burst, judge "
+    "suggested_no_reply: set true ONLY when the conversation is ALREADY closed: "
+    "Diana's last message in the history was itself a goodbye, and the VIP now just "
+    "confirms it (bye, igualmente, ok, gracias, descansa) asking for nothing. A VIP's "
+    "FIRST farewell is answered with a short farewell, so it is false. Greetings "
+    "(buen día, buenos días, buenas noches when opening a chat, feliz día) are always "
+    "false. With a numbered burst, judge "
     "the UNION: if any message asks for something, set false. Set FALSE whenever the "
     "turn asks a question, requests content/information/attention, mentions money or "
     "payment, expresses discomfort, anger or urgency, or greets Diana expecting a "

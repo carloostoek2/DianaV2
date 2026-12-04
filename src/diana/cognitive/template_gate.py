@@ -354,11 +354,18 @@ def checkin_reason_for(subtype: str) -> str:
     return "plantilla_checkin_bienestar"
 
 
+#: Decision.reason of a short greeting written by the Generator (no pool).
+GENERATED_GREETING_REASON = "saludo_generado"
+
+
 def is_phatic_template_reason(reason: str | None) -> bool:
-    """True for saludo / check-in plantilla reasons (shared deliver path)."""
+    """True for saludo / check-in reasons that use the phatic deliver path."""
     if not reason:
         return False
-    return reason == "plantilla_saludo" or str(reason).startswith("plantilla_checkin")
+    return (
+        reason in ("plantilla_saludo", GENERATED_GREETING_REASON)
+        or str(reason).startswith("plantilla_checkin")
+    )
 
 
 class TemplateGate:
@@ -389,6 +396,7 @@ class TemplateGate:
 
 
 __all__ = [
+    "GENERATED_GREETING_REASON",
     "PURE_GREETING_MAX_WORDS",
     "PURE_GREETING_PATTERNS",
     "CHECKIN_MAX_WORDS",

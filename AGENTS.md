@@ -351,27 +351,31 @@ consult_doctrine → freeze → [propuesta opcional] → send_doctrine_query a l
 ```
 business_message VIP
   → Analyst (siempre; el saludo ya no se corta antes de entender)
-  → Corte a plantilla SOLO si intent == saludar + clasificador fático confiable
-    y el texto encaja en UNA de estas formas cortas:
+  → Clasificador fático confiable reconoce saludo o check-in corto
+    (saludo_puro / checkin_bienestar / checkin_dia, las mismas formas):
       A) saludo_puro — keyword hola/holis/buenas/qué tal, ≤4 palabras,
-         solo vocativo opcional → pool Holis / Holaa / Qué tal
+         solo vocativo opcional
       B) checkin_bienestar — "cómo estás" / "qué tal estás" / similares,
-         sin sustancia extra → pool corto de bienestar
+         sin sustancia extra
       C) checkin_dia — "qué tal tu día" / "cómo te fue hoy" / similares,
-         sin sustancia extra → pool corto de día
-  → Pools + contexto ligero (mood / recent_trend / 1 hecho no sensible):
-      mood bajo → variante un poco más suave; hecho seguro → nod cálido
-      (sin interpolar el hecho ni inventar). Si falta contexto → RNG del pool.
-  → flag ON: send directo al VIP (sin cola de la dueña; mismas puertas de
-     Atención / frozen / paused que el saludo)
-  → flag OFF: approve (cola de la dueña)
+         sin sustancia extra
+  → Pipeline completo: el Generator escribe una respuesta breve y cálida
+      (reply shape: solo saluda o cierra, sin noticias, ofertas ni preguntas
+      largas). El contexto ligero ya no alimenta pools: no hay plantilla.
+  → El guard de repetición (H4) no aplica: un saludo diario no es un bug.
+  → Decisor:
+      approve → carril fático (send directo si flag ON, cola si OFF; mismas
+        puertas de Atención / frozen / paused)
+      escalate / doctrine / silent_close → nunca se promueven al carril
   → Si hay sustancia de más (ventas, drama, pedido, texto largo) → pipeline
 ```
 
-Invariante: que el Analista marque `saludar` NO basta. El saludo puro NUNCA
-responde check-ins con Holis. Check-ins usan sus propios pools. Sin keyword /
-patrón reconocido, o con sustancia extra, siempre pipeline completo. Sin LLM
-en este carril (aún).
+Invariante: que el Analista marque `saludar` NO basta; hace falta el
+clasificador fático confiable y una forma corta. Los pools fijos («Holis»,
+«Holaa», check-ins) se desactivaron el 2026-11-25 porque sonaban
+artificiales: el código los conserva como referencia (`if False and …`) pero
+no se usan. Sin patrón reconocido, o con sustancia extra, siempre pipeline
+completo. La respuesta la escribe el LLM; este carril solo controla el envío.
 
 4.18 Círculo de aprendizaje de la Fila 4 (FEATURE_AUTONOMY_QUALITY_ENABLED)
 
@@ -597,6 +601,11 @@ business_message con photo + flag ON:
             - se pintan de negro las LÍNEAS COMPLETAS que contienen el dato
               (nunca se estima el rectángulo por longitud: la caja exacta la
               da el OCR; margen de seguridad anti-antialiasing)
+            - etiqueta y número suelen ir en líneas distintas ("Cuenta
+              destino:" / "0123 4567 8901 2345"): si la línea con el dato
+              fuerte no trae dígitos, se tapa también la línea siguiente en
+              orden de lectura cuando es (casi) solo un número largo
+              (8+ dígitos, ≤3 letras), así que fechas y nombres no cuentan
             - verificación fail-closed: OCR de la imagen tapada → si aún se
               lee algún dato fuerte → SENSIBLE (revisión manual, no sale);
               si limpio → la imagen TAPADA viaja a Gemini
@@ -613,6 +622,21 @@ business_message con photo + flag ON:
          apagado (`thinkingConfig.thinkingBudget: 0`): ese razonamiento se
          descuenta del tope de salida y la descripción llegaba cortada a la
          mitad (`finishReason=MAX_TOKENS`). Aplica igual a la visión de video.
+      3b. Importe en la descripción (decisión de la dueña, 2026-11-25): si la
+         imagen es un comprobante, recibo o factura de pago, el prompt pide el
+         importe con su moneda — es el único número que la descripción sí
+         dice. Siguen prohibidos los números de tarjeta, cuenta, folio,
+         teléfono y documento, y los nombres; ante la duda, el modelo calla
+         (un importe que falta se recupera; un dato que se escapa, no). Antes
+         la instrucción decía "no repitas números" y se tragaba también el
+         importe: la descripción nombraba el comprobante sin decir cuánto. En
+         video aplica igual (los dos prompts: video completo y cuadros).
+         "Cuenta destino", "cuenta de origen", "cuenta receptora",
+         "cuenta del beneficiario" y sus formas en inglés son datos fuertes:
+         sin ellas, un comprobante real viajaba con la cuenta legible (el
+         número no pasa Luhn, así que no era tarjeta). La palabra suelta
+         "cuenta" NO se marca: un ticket de restaurante dice "Cuenta: $450" y
+         taparlo escondería el importe que sí queremos.
   → Texto del turno (el tag base es consciente de álbum: un miembro de álbum
     dice "imagen parte de álbum" — NUNCA "álbum de imágenes", porque cada
     miembro es su propia fila y el modelo leería N álbumes distintos):
@@ -863,6 +887,14 @@ business_message VIP o Atención
       → "cerrar sin responder" → cancela la aprobación → CLOSED_NO_REPLY, sin envío,
         liberando el hold de zona gris si el borrador venía de un regen doctrinal
 ```
+
+**Precondición — la conversación ya está cerrada (2026-11-25).** El candado solo puede
+cerrar si el último mensaje saliente de Diana fue una despedida (`outbound_is_closing`:
+lista de despedidas + «igualmente», «beso», «besitos»…) y no tiene más de
+`CLOSED_WINDOW_HOURS` (6 h). La **primera** despedida del VIP se contesta con una
+despedida corta; solo su confirmación a la despedida de Diana se lee en silencio. Un
+saludo (`saludar`) nunca cierra, aunque llegue después del cierre. Si no se conoce el
+timestamp del último saliente, la conversación cuenta como abierta (fail-safe).
 
 Candado — dos caminos, con las mismas puertas de seguridad:
 

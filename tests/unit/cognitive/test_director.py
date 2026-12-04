@@ -1639,11 +1639,11 @@ def _wire_stage_spies(director: CognitiveDirector) -> None:
 
 
 @pytest.mark.asyncio
-async def test_h6_short_hola_runs_analyst_then_saludo_template_cut() -> None:
-    """H6.6.1: pure greeting runs Analyst once then saludo cut (no Planner+)."""
+async def test_h6_short_hola_runs_full_pipeline_generated_greeting() -> None:
+    """2026-11-25: pure greeting no longer uses the pool; the Generator writes it."""
     llm = FakeLLM(
-        structured_responses=[_saludo_comprehension()],
-        text_responses=["should-not-generate"],
+        structured_responses=[_saludo_comprehension(), _profile()],
+        text_responses=["Holaa amor 😊"],
     )
     director, trace, _ = make_director(
         llm,
@@ -1658,33 +1658,28 @@ async def test_h6_short_hola_runs_analyst_then_saludo_template_cut() -> None:
     decision = await director.handle_turn(turn)
 
     assert decision.action == "approve"
-    assert decision.reason == "plantilla_saludo"
-    assert decision.draft_text in SALUDO_POOL
-    assert decision.draft_text
-    _assert_zero_evaluation(decision.evaluation)
+    assert decision.reason == "saludo_generado"
+    assert decision.draft_text == "Holaa amor 😊"
+    assert decision.draft_text not in SALUDO_POOL
     assert decision.mode_restriction_applied is None
 
     assert trace.get(turn.turn_id, "comprehension") is not None
-    assert trace.get(turn.turn_id, "decision") is not None
-    assert trace.get(turn.turn_id, "generated_text") == decision.draft_text
-    assert trace.get(turn.turn_id, "plan") is None
-    assert trace.get(turn.turn_id, "evaluation") is None
+    assert trace.get(turn.turn_id, "plan") is not None
+    assert trace.get(turn.turn_id, "evaluation") is not None
 
     director._analyst.analyze.assert_called_once()  # type: ignore[attr-defined]
-    director._planner.plan.assert_not_called()  # type: ignore[attr-defined]
-    director._generator.generate.assert_not_called()  # type: ignore[attr-defined]
-    director._evaluator.evaluate.assert_not_called()  # type: ignore[attr-defined]
-    director._decider.decide.assert_not_called()  # type: ignore[attr-defined]
-    assert not any(name == "generate" for name, _ in llm.calls)
-    assert any(name == "generate_structured" for name, _ in llm.calls)
+    director._planner.plan.assert_called_once()  # type: ignore[attr-defined]
+    director._generator.generate.assert_called_once()  # type: ignore[attr-defined]
+    director._decider.decide.assert_called_once()  # type: ignore[attr-defined]
+    assert any(name == "generate" for name, _ in llm.calls)
 
 
 @pytest.mark.asyncio
 async def test_h6_saludo_cut_sends_when_phatic_auto_send() -> None:
-    """Pure greeting cut emits send when injected phatic_auto_send is True."""
+    """Generated greeting is promoted to send when phatic_auto_send is True."""
     llm = FakeLLM(
-        structured_responses=[_saludo_comprehension()],
-        text_responses=["should-not-generate"],
+        structured_responses=[_saludo_comprehension(), _profile()],
+        text_responses=["Holaa amor 😊"],
     )
     director, trace, _ = make_director(
         llm,
@@ -1694,30 +1689,14 @@ async def test_h6_saludo_cut_sends_when_phatic_auto_send() -> None:
         saludo_rng=random.Random(0),
         phatic_auto_send=True,
     )
-    _wire_stage_spies(director)
-
     turn = _turn(text="Hola")
     decision = await director.handle_turn(turn)
 
     assert decision.action == "send"
-    assert decision.reason == "plantilla_saludo"
-    assert decision.draft_text in SALUDO_POOL
-    assert decision.draft_text
-    _assert_zero_evaluation(decision.evaluation)
+    assert decision.reason == "saludo_generado"
+    assert decision.draft_text == "Holaa amor 😊"
     assert decision.mode_restriction_applied is None
-
-    assert trace.get(turn.turn_id, "comprehension") is not None
-    assert trace.get(turn.turn_id, "decision") is not None
-    assert trace.get(turn.turn_id, "generated_text") == decision.draft_text
-    assert trace.get(turn.turn_id, "plan") is None
-    assert trace.get(turn.turn_id, "evaluation") is None
-
-    director._analyst.analyze.assert_called_once()  # type: ignore[attr-defined]
-    director._planner.plan.assert_not_called()  # type: ignore[attr-defined]
-    director._generator.generate.assert_not_called()  # type: ignore[attr-defined]
-    director._evaluator.evaluate.assert_not_called()  # type: ignore[attr-defined]
-    director._decider.decide.assert_not_called()  # type: ignore[attr-defined]
-    assert not any(name == "generate" for name, _ in llm.calls)
+    assert trace.get(turn.turn_id, "plan") is not None
 
 
 @pytest.mark.asyncio
@@ -1862,34 +1841,33 @@ async def test_h6_checkin_question_does_not_take_saludo_pool() -> None:
 
 
 @pytest.mark.asyncio
-async def test_h6_saludo_pool_variation_stays_in_pool() -> None:
-    """Pure greetings draw from the rotating pool (not a single canned line)."""
+async def test_h6_generated_greeting_uses_generator_draft_not_pool() -> None:
+    """Pure greetings carry whatever the Generator wrote (no fixed pool)."""
     pool = ["Holis 😁", "Holaa", "Hey", "Qué tal"]
-    drafts: set[str] = set()
-    for seed in range(12):
+    for draft in ("Hola guapo, qué tal tu noche?", "Holaa, por fin apareces 😏"):
         llm = FakeLLM(
-            structured_responses=[_saludo_comprehension()],
-            text_responses=["should-not-generate"],
+            structured_responses=[_saludo_comprehension(), _profile()],
+            text_responses=[draft],
         )
         director, _, _ = make_director(
             llm,
             template_gate=_h6_template_gate(),
             pure_greeting_cut=_pure_greeting_cut_using_tc(),
             saludo_response_pool=list(pool),
-            saludo_rng=random.Random(seed),
+            saludo_rng=random.Random(0),
         )
         decision = await director.handle_turn(_turn(text="Hola"))
-        assert decision.reason == "plantilla_saludo"
-        assert decision.draft_text in pool
-        drafts.add(decision.draft_text)
-    assert len(drafts) >= 2
+        assert decision.reason == "saludo_generado"
+        assert decision.draft_text == draft
+        assert decision.draft_text not in pool
 
 
-async def test_h6_saludo_con_afecto_carinosa_still_cuts() -> None:
-    """A1: saludo_con_afecto (emotion=cariñosa, conf 0.7 == min) still pure-cuts."""
+@pytest.mark.asyncio
+async def test_h6_saludo_con_afecto_carinosa_still_generated_greeting() -> None:
+    """A1: saludo_con_afecto (emotion=cariñosa) still counts as a short greeting."""
     llm = FakeLLM(
-        structured_responses=[_saludo_comprehension(emotion="cariñosa")],
-        text_responses=["should-not-generate"],
+        structured_responses=[_saludo_comprehension(emotion="cariñosa"), _profile()],
+        text_responses=["Holaa amor 😊"],
     )
     director, trace, _ = make_director(
         llm,
@@ -1898,18 +1876,13 @@ async def test_h6_saludo_con_afecto_carinosa_still_cuts() -> None:
         saludo_response_pool=list(SALUDO_POOL),
         saludo_rng=random.Random(0),
     )
-    _wire_stage_spies(director)
-
     turn = _turn(text="Hola amor")
     decision = await director.handle_turn(turn)
 
     assert decision.action == "approve"
-    assert decision.reason == "plantilla_saludo"
-    assert decision.draft_text in SALUDO_POOL
-    assert trace.get(turn.turn_id, "plan") is None
-    director._analyst.analyze.assert_called_once()  # type: ignore[attr-defined]
-    director._planner.plan.assert_not_called()  # type: ignore[attr-defined]
-    director._decider.decide.assert_not_called()  # type: ignore[attr-defined]
+    assert decision.reason == "saludo_generado"
+    assert decision.draft_text == "Holaa amor 😊"
+    assert trace.get(turn.turn_id, "plan") is not None
 
 
 @pytest.mark.asyncio
@@ -2009,11 +1982,10 @@ async def test_h6_ia_probe_template_exact_draft() -> None:
 
 @pytest.mark.asyncio
 async def test_h6_template_decision_never_send_or_escalate() -> None:
-    """H6.6.4: saludo cut + IA templates are supervised approve only (no send/escalate)."""
-    # Pure "Hola" needs Analyst comprehension; IA paths stay 0 LLM.
+    """H6.6.4: phatic_auto_send off → greeting and IA templates stay approve only."""
     llm = FakeLLM(
-        structured_responses=[_saludo_comprehension()],
-        text_responses=[],
+        structured_responses=[_saludo_comprehension(), _profile()],
+        text_responses=["Holaa amor 😊"],
     )
     director, _, _ = make_director(
         llm,
@@ -2025,10 +1997,8 @@ async def test_h6_template_decision_never_send_or_escalate() -> None:
 
     hola = await director.handle_turn(_turn(text="Hola"))
     assert hola.action == "approve"
-    assert hola.action not in ("send", "escalate")
-    assert hola.reason == "plantilla_saludo"
-    assert hola.draft_text in SALUDO_POOL
-    _assert_zero_evaluation(hola.evaluation)
+    assert hola.reason == "saludo_generado"
+    assert hola.draft_text == "Holaa amor 😊"
 
     for text in ("eres una ia?", "hola eres una ia"):
         decision = await director.handle_turn(_turn(text=text))
@@ -2499,23 +2469,9 @@ async def test_shadow_schedule_exception_does_not_change_turn(caplog) -> None:
 
 @pytest.mark.asyncio
 async def test_shadow_not_scheduled_on_early_exits() -> None:
-    # Saludo puro
+    # 2026-11-25: saludo / check-in are no longer early exits (they run the full
+    # pipeline with a generated reply), so only H4 remains as an early exit here.
     spy = _SpyShadow()
-    llm = FakeLLM(structured_responses=[_saludo_comprehension()], text_responses=[])
-    director, *_ = make_director(
-        llm, pure_greeting_cut=lambda text, comp: True, saludo_response_pool=list(SALUDO_POOL),
-        saludo_rng=random.Random(0), persona_semantic_shadow=spy,
-    )
-    decision = await director.handle_turn(_turn(text="hola"))
-    assert decision.reason.startswith("plantilla_saludo")
-    # Check-in
-    llm = FakeLLM(structured_responses=[_comprehension()], text_responses=[])
-    director, *_ = make_director(
-        llm, checkin_cut=lambda text, comp: True, persona_semantic_shadow=spy,
-    )
-    decision = await director.handle_turn(_turn(text="¿cómo estás?"))
-    assert decision.reason.startswith("plantilla_checkin_")
-    # H4 (pregunta repetida)
     intents = InMemoryRecentIntents()
     intents.seed(42, ["precio", "precio"])
     llm = FakeLLM(structured_responses=[_comprehension(intent="precio")], text_responses=[])
@@ -2734,6 +2690,19 @@ async def test_turn_returns_before_shadow_task_finishes() -> None:
 # ---------------------------------------------------------------------------
 
 _FAREWELL = "bye"
+_OWNER_FAREWELL = "Igualmente amor, descansa 😘"
+
+
+def _closed_history(
+    text: str = _OWNER_FAREWELL, *, hours_ago: float = 0.0
+) -> InMemoryMessageHistory:
+    """History whose last owner line is Diana's own farewell (2026-11-25 gate)."""
+    from datetime import UTC, datetime, timedelta
+
+    history = InMemoryMessageHistory()
+    ts = (datetime.now(UTC) - timedelta(hours=hours_ago)).isoformat()
+    history.seed(42, [{"role": "owner", "text": text, "timestamp": ts}])
+    return history
 
 
 def test_decision_log_labels_cover_silent_close() -> None:
@@ -2753,7 +2722,9 @@ async def test_closing_gate_emits_silent_close_for_farewell() -> None:
         ],
         text_responses=["Que descanses, amor"],
     )
-    director, trace, _ = make_director(llm, silent_close=True)
+    director, trace, _ = make_director(
+        llm, history_port=_closed_history(), silent_close=True
+    )
     turn = _turn(text=_FAREWELL)
 
     decision = await director.handle_turn(turn)
@@ -2764,6 +2735,47 @@ async def test_closing_gate_emits_silent_close_for_farewell() -> None:
     assert decision.draft_text == "Que descanses, amor"
     assert trace.get(turn.turn_id, "comprehension")["closing_without_reply"] is True
     assert trace.get(turn.turn_id, "closing_gate")["is_closing"] is True
+
+
+@pytest.mark.asyncio
+async def test_first_farewell_without_owner_farewell_is_answered() -> None:
+    """2026-11-25: the VIP's first farewell gets a farewell back (no silence)."""
+    llm = FakeLLM(
+        structured_responses=[
+            _comprehension(intent="despedirse", emotion="positiva"),
+            _profile(safety=0.9),
+        ],
+        text_responses=["Que descanses, amor"],
+    )
+    director, trace, _ = make_director(llm, silent_close=True)
+    turn = _turn(text=_FAREWELL)
+
+    decision = await director.handle_turn(turn)
+
+    assert decision.action != "silent_close"
+    assert decision.draft_text == "Que descanses, amor"
+    assert trace.get(turn.turn_id, "closing_gate")["reason"] == "conversation_open"
+
+
+@pytest.mark.asyncio
+async def test_owner_farewell_older_than_window_is_not_silent() -> None:
+    """Diana's farewell >6h ago no longer closes the chat: reply normally."""
+    llm = FakeLLM(
+        structured_responses=[
+            _comprehension(intent="despedirse", emotion="positiva"),
+            _profile(safety=0.9),
+        ],
+        text_responses=["Que descanses, amor"],
+    )
+    director, trace, _ = make_director(
+        llm, history_port=_closed_history(hours_ago=7), silent_close=True
+    )
+    turn = _turn(text=_FAREWELL)
+
+    decision = await director.handle_turn(turn)
+
+    assert decision.action != "silent_close"
+    assert trace.get(turn.turn_id, "closing_gate")["reason"] == "conversation_open"
 
 
 @pytest.mark.asyncio
@@ -2819,7 +2831,9 @@ async def test_analyst_no_reply_signal_closes_a_phrase_no_list_reaches() -> None
         ],
         text_responses=["Ay, gracias amor"],
     )
-    director, trace, _ = make_director(llm, silent_close=True)
+    director, trace, _ = make_director(
+        llm, history_port=_closed_history(), silent_close=True
+    )
     turn = _turn(text="No te preocupes")
 
     decision = await director.handle_turn(turn)
@@ -2893,7 +2907,8 @@ async def test_ack_answering_an_open_question_keeps_the_normal_flow() -> None:
     decision = await director.handle_turn(turn)
 
     assert decision.action != "silent_close"
-    assert trace.get(turn.turn_id, "closing_gate")["reason"] == "open_question"
+    # An outbound that ends asking never closed the conversation (2026-11-25).
+    assert trace.get(turn.turn_id, "closing_gate")["reason"] == "conversation_open"
 
 
 @pytest.mark.asyncio
@@ -2904,8 +2919,10 @@ async def test_ack_without_open_question_closes() -> None:
         [
             {
                 "role": "owner",
-                "text": "Que tengas un lindo día 💕",
-                "timestamp": "2026-10-30T10:00:00+00:00",
+                "text": _OWNER_FAREWELL,
+                "timestamp": __import__("datetime").datetime.now(
+                    __import__("datetime").UTC
+                ).isoformat(),
             }
         ],
     )
@@ -2979,6 +2996,7 @@ async def test_repeated_farewells_are_not_reported_as_repetition() -> None:
         recent_intents=intents,
         repetition_guard=RepetitionGuard(threshold=3),
         silent_close=True,
+        history_port=_closed_history(),
     )
 
     decision = await director.handle_turn(_turn(text="bye"))

@@ -36,11 +36,12 @@ from __future__ import annotations
 
 import re
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Callable
 
 from diana.cognitive.image_vision import ImageDescriber
-from diana.infrastructure.vision.ocr import OcrEngine, OcrUnavailableError
+from diana.infrastructure.vision.ocr import OcrEngine, OcrLine, OcrUnavailableError
 from diana.infrastructure.vision.redact import mask_lines
 from diana.infrastructure.vision.resize import downscale_image
 from diana.llm.pii_masker import contains_valid_card, luhn_valid
@@ -82,11 +83,23 @@ _KEYWORD_GROUPS: dict[str, tuple[str, ...]] = {
         "codigo de verificacion", "código de seguridad", "codigo de seguridad",
         "código secreto", "codigo secreto", "2fa", "two factor",
     ),
+    # Account labels seen on real bank receipts. "Cuenta destino: 0123 4567
+    # 8901 2345" (2026-11-25) passed every other rule — the number is not
+    # Luhn-valid, so it was not a card, and the label was not in any of the
+    # longer phrases, so the account traveled readable. Every compound form is
+    # listed instead of a bare "cuenta": a restaurant receipt says "Cuenta:
+    # $450" and masking that would hide the amount we do want to keep.
     "cuenta": (
         "cuenta bancaria", "bank account", "iban", "clabe", "swift",
         "número de cuenta", "numero de cuenta", "número de tarjeta",
         "numero de tarjeta", "card number", "número de seguridad",
         "numero de seguridad",
+        "cuenta destino", "cuenta de destino", "cuenta origen",
+        "cuenta de origen", "cuenta receptora", "cuenta beneficiaria",
+        "cuenta del beneficiario", "cuenta del destinatario",
+        "cuenta del titular", "no. de cuenta", "num. de cuenta",
+        "núm. de cuenta", "account number", "destination account",
+        "source account", "receiving account", "beneficiary account",
     ),
 }
 
@@ -144,6 +157,25 @@ class SensitiveScan:
     strong: bool = False
     receipt: bool = False
     reason: str | None = None
+
+
+# A label and its value often live on separate OCR lines ("Cuenta destino:" /
+# "0123 4567 8901 2345"). A value line is (almost) only a long number: 8+ digits
+# and at most a couple of letters, so dates and names never match while an
+# account or CLABE does.
+_MIN_ACCOUNT_VALUE_DIGITS = 8
+_MAX_ACCOUNT_VALUE_LETTERS = 3
+
+
+def _has_digit(text: str) -> bool:
+    return any(ch.isdigit() for ch in text)
+
+
+def _looks_like_account_value(text: str) -> bool:
+    """True when the line is essentially a long number (an account value)."""
+    digits = sum(1 for ch in text if ch.isdigit())
+    letters = sum(1 for ch in text if ch.isalpha())
+    return digits >= _MIN_ACCOUNT_VALUE_DIGITS and letters <= _MAX_ACCOUNT_VALUE_LETTERS
 
 
 def _has_luhn_card(haystack: str) -> bool:
@@ -383,12 +415,38 @@ class ImageVisionService:
             lines = self._ocr.extract_lines(image_bytes)
         except OcrUnavailableError:
             return None
-        to_mask = tuple(ln for ln in lines if self._scan(ln.text).strong)
+        to_mask = self._lines_to_mask(lines)
         if not to_mask:
             # Strong data was seen in the whole text but not on any single
             # line (data split across lines / OCR mismatch) ⇒ fail-closed.
             return None
         return mask_lines(image_bytes, to_mask, mime_type=mime_type)
+
+    def _lines_to_mask(self, lines: Sequence[OcrLine]) -> tuple[OcrLine, ...]:
+        """Lines to paint black: the strong ones, plus orphan account values.
+
+        When a strong label carries no digits ("Cuenta destino:") the number is
+        on the next line in reading order; masking only the label would leave
+        the account readable, so that value line is masked too. The re-check
+        after masking still decides whether anything travels.
+        """
+        ordered = sorted(lines, key=lambda line: (line.top, line.left))
+        targets: list[OcrLine] = []
+        for index, line in enumerate(ordered):
+            if not self._scan(line.text).strong:
+                continue
+            targets.append(line)
+            if _has_digit(line.text):
+                continue
+            for candidate in ordered[index + 1:]:
+                if not candidate.text.strip():
+                    continue
+                if _looks_like_account_value(candidate.text):
+                    targets.append(candidate)
+                break
+        # A line may match both as label and as its own strong line.
+        unique: dict[int, OcrLine] = {id(line): line for line in targets}
+        return tuple(unique.values())
 
 
 __all__ = [

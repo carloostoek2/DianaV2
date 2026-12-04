@@ -131,6 +131,13 @@ class ContextBuilder:
                 f"emotion: {comprehension.emotion}",
                 f"urgency: {comprehension.urgency}",
                 f"risk: {comprehension.risk}",
+            ]
+        )
+        shape = _reply_shape_hint(comprehension.intent)
+        if shape:
+            parts.extend(["", "## Reply shape", shape])
+        parts.extend(
+            [
                 "",
                 "## Current VIP message",
                 turn.text,
@@ -329,3 +336,21 @@ def _fence_for(name: str) -> dict[str, str] | None:
         "open": _FENCE_OPEN_TEMPLATE.format(tag=spec["tag"]),
         "close": _FENCE_CLOSE_TEMPLATE.format(tag=spec["tag"]),
     }
+
+
+_REPLY_SHAPES: dict[str, str] = {
+    "saludar": (
+        "The VIP only greeted you. Greet back briefly and warmly, in your own "
+        "words and matching the time of day (one short line, e.g. a greeting "
+        "plus a light question). Do not add news, offers or long text."
+    ),
+    "despedirse": (
+        "The VIP is saying goodbye. Answer with a short, warm goodbye (one "
+        "line). Do not open new topics or ask questions."
+    ),
+}
+
+
+def _reply_shape_hint(intent: str | None) -> str | None:
+    """Brevity guidance for greetings and farewells (2026-11-25)."""
+    return _REPLY_SHAPES.get(str(intent or "").strip().lower())

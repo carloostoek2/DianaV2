@@ -51,6 +51,8 @@ from dataclasses import dataclass
 
 __all__ = [
     "ACK_PHRASES",
+    "CLOSED_WINDOW_HOURS",
+    "outbound_is_closing",
     "BLOCKING_EMOTIONS",
     "BLOCKING_INTENTS",
     "CLOSING_REASON",
@@ -66,6 +68,11 @@ __all__ = [
 
 #: Techo de palabras (override por ``SILENT_CLOSE_MAX_WORDS``).
 DEFAULT_MAX_WORDS = 8
+
+#: Ventana en la que la despedida de Diana sigue "cerrando" la conversación.
+#: Pasado este tiempo, lo que llegue (un "buenos días" a la mañana siguiente)
+#: reabre la charla y se contesta siempre (2026-11-25).
+CLOSED_WINDOW_HOURS = 6
 
 #: ``Decision.reason`` del cierre silencioso (AGENTS §4.26).
 #:
@@ -485,11 +492,17 @@ def closing_verdict(
     last_outbound_text: str | None = None,
     max_words: int = DEFAULT_MAX_WORDS,
     model_says_no_reply: bool = False,
+    outbound_closed: bool = False,
 ) -> ClosingVerdict:
     """Decide whether ``text`` closes the turn without a written reply.
 
     Pure and side-effect free. Any doubt returns ``is_closing=False`` with a
     reason the trace can show — the normal pipeline is always the safe path.
+
+    Precondition (2026-11-25): ``outbound_closed`` — Diana's last message was
+    itself a farewell, recent enough (see :func:`outbound_is_closing` and
+    :data:`CLOSED_WINDOW_HOURS`). Without it nothing closes: the VIP's first
+    farewell is answered with a short farewell.
 
     Two paths (AGENTS §4.26):
 
@@ -511,6 +524,14 @@ def closing_verdict(
     raw = str(text or "")
     if "?" in raw or "¿" in raw:
         return ClosingVerdict(False, "question")
+    # 2026-11-25: silence only closes a conversation Diana ALREADY closed. The
+    # first farewell of the VIP gets a short farewell back; only the VIP's
+    # reply to that farewell ("bye", "gracias igual") is read in silence.
+    if not outbound_closed:
+        return ClosingVerdict(False, "conversation_open")
+    # A greeting always deserves its answer, whatever the list says.
+    if str(intent or "").strip().lower() == "saludar":
+        return ClosingVerdict(False, "greeting")
 
     messages = split_burst(text)
     if not messages:
@@ -568,6 +589,31 @@ def _model_verdict(
     if _last_line_asks(last_outbound_text):
         return ClosingVerdict(False, "open_question")
     return ClosingVerdict(True, "model", "model")
+
+
+#: Cierres propios de Diana además de las despedidas de la lista
+#: ("Igualmente amor, descansa 😘", "Besitos").
+_OUTBOUND_CLOSING_EXTRAS: frozenset[str] = frozenset(
+    {"igualmente", "besos", "besitos", "un beso", "te mando un beso"}
+)
+
+
+def outbound_is_closing(text: str | None) -> bool:
+    """True when Diana's last message already closed the conversation.
+
+    Its last non-empty line asks nothing and contains a farewell (any listed
+    farewell phrase or a closing extra like "igualmente" / "besitos").
+    """
+    if not text or _last_line_asks(text):
+        return False
+    tokens = normalize(text).split()
+    for phrase in FAREWELL_PHRASES | _OUTBOUND_CLOSING_EXTRAS:
+        words = phrase.split()
+        size = len(words)
+        for start in range(len(tokens) - size + 1):
+            if tokens[start : start + size] == words:
+                return True
+    return False
 
 
 def _near_miss_reason(tokens: list[str]) -> str:

@@ -39,11 +39,11 @@ async def test_full_pipeline_logs_each_stage(caplog: pytest.LogCaptureFixture) -
 
 @pytest.mark.asyncio
 async def test_template_h6_logs_rule(caplog: pytest.LogCaptureFixture) -> None:
-    """Pure saludo logs post-Analyst cut (not pre-gate saludo_constante)."""
+    """Pure saludo logs the generated-greeting lane (no pool, no saludo_constante)."""
     caplog.set_level(logging.INFO, logger="diana.cognitive")
     llm = FakeLLM(
-        structured_responses=[td._saludo_comprehension()],
-        text_responses=[],
+        structured_responses=[td._saludo_comprehension(), td._profile()],
+        text_responses=["Holaa amor 😊"],
     )
     director, _, _ = td.make_director(
         llm,
@@ -56,10 +56,11 @@ async def test_template_h6_logs_rule(caplog: pytest.LogCaptureFixture) -> None:
     decision = await director.handle_turn(td._turn(text="hola"))
 
     assert decision.action == "approve"
-    assert decision.reason == "plantilla_saludo"
+    assert decision.reason == "saludo_generado"
     messages = " ".join(caplog.messages)
     assert "Comprensión" in messages
-    assert "plantilla_saludo" in messages
+    assert "Saludo corto" in messages
+    assert "plantilla_saludo" not in messages
     assert "saludo_constante" not in messages
     assert "Plantilla H6" not in messages
 

@@ -169,6 +169,25 @@ def test_bank_account_terms() -> None:
     assert classify_sensitive("cuenta bancaria 123") == (True, "cuenta")
 
 
+def test_destination_account_labels_are_strong() -> None:
+    """Un comprobante real dice "Cuenta destino", no "CLABE": también es cuenta.
+
+    El número (0123 4567 8901 2345) no pasa Luhn, así que no era tarjeta y la
+    foto viajaba con la cuenta legible (encontrado 2026-11-25).
+    """
+    assert classify_sensitive("Cuenta destino: 0123 4567 8901 2345") == (
+        True,
+        "cuenta",
+    )
+    assert scan_sensitive("cuenta de origen 9876543210").strong is True
+    assert scan_sensitive("Destination account 0123456789").strong is True
+
+
+def test_bare_cuenta_word_does_not_hide_the_amount() -> None:
+    """Un ticket de restaurante dice "Cuenta: $450": el importe debe verse."""
+    assert scan_sensitive("Cuenta: $450.00").strong is False
+
+
 def test_clean_text_is_not_sensitive() -> None:
     assert classify_sensitive("hola mira la foto de mi perro en el parque") == (False, None)
     assert classify_sensitive("") == (False, None)
@@ -373,6 +392,47 @@ async def test_receipt_with_account_number_masks_only_strong_line() -> None:
     assert result.sensitive is False
     assert result.masked is True  # the CLABE line was hidden
     assert result.description == "una foto del plato"
+
+
+def _receipt_lines(label: str, value: str) -> tuple[OcrLine, ...]:
+    return (
+        OcrLine(text="COMPROBANTE DE PAGO", left=10, top=10, width=240, height=24),
+        OcrLine(text=label, left=10, top=40, width=400, height=24),
+        OcrLine(text=value, left=10, top=70, width=260, height=24),
+        OcrLine(
+            text="IMPORTE: $1,250.00 MXN", left=10, top=100, width=260, height=24
+        ),
+    )
+
+
+@pytest.mark.asyncio
+async def test_destination_account_is_redacted_and_the_amount_travels() -> None:
+    lines = _receipt_lines("Cuenta destino: 0123 4567 8901 2345", "Folio: 004821")
+    svc, vision = _service(
+        ocr_text="\n".join(line.text for line in lines), lines=lines
+    )
+    result = await svc.analyze(_png_bytes(420, 160), mime_type="image/png")
+    assert result.sensitive is False
+    assert result.masked is True  # la cuenta se tapó antes de salir
+    assert result.description == "una foto del plato"
+    assert vision.calls == 1
+
+
+def test_account_label_with_its_value_on_the_next_line_masks_both() -> None:
+    """Etiqueta y número en líneas distintas: se tapan las dos."""
+    lines = _receipt_lines("Cuenta destino:", "0123 4567 8901 2345")
+    svc, _ = _service()
+    masked = svc._lines_to_mask(lines)
+    assert {line.text for line in masked} == {
+        "Cuenta destino:",
+        "0123 4567 8901 2345",
+    }
+
+
+def test_a_date_or_a_name_is_never_taken_for_the_account_value() -> None:
+    lines = _receipt_lines("Cuenta destino:", "Fecha: 24/11/2026 10:42 hrs")
+    svc, _ = _service()
+    assert [line.text for line in svc._lines_to_mask(lines)] == ["Cuenta destino:"]
 
 
 @pytest.mark.asyncio

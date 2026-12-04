@@ -24,14 +24,23 @@ logger = logging.getLogger(__name__)
 # Español neutro, objetivo y corto. El video ya pasó la revisión local de
 # fotogramas; aun así el prompt prohíbe repetir datos personales, para que la
 # descripción nunca los exponga.
+#
+# El importe es el ÚNICO número que sí queremos (decisión de la dueña,
+# 2026-11-25): un video que muestra un comprobante sin la cantidad no sirve.
+# La prohibición anterior ("no repitas números") también se lo tragaba, así que
+# ahora se nombra el importe como excepción y se enumeran los números que
+# siguen prohibidos. Ante la duda, el prompt manda callar.
 _SYSTEM_PROMPT = (
     "Describe brevemente qué muestra este video, como si se lo describieras "
     "a una amiga por chat. Una sola frase, máximo 40 palabras, en español "
     "neutro, objetiva y sin adornos. Di qué se ve y qué pasa; si hay frases "
     "escritas sobre el video, cuenta de qué tratan sin copiarlas palabra por "
     "palabra. No inventes información que no aparezca. Si el video no se "
-    "entiende, di exactamente: 'video no claro'. No repitas números, nombres "
-    "ni datos personales."
+    "entiende, di exactamente: 'video no claro'. Si muestra un comprobante, "
+    "recibo o factura de pago, di el importe con su moneda tal como aparece. "
+    "Nunca repitas números de tarjeta, de cuenta, de folio, de teléfono o de "
+    "documento, ni nombres ni otros datos personales. Si dudas de si un "
+    "número es el importe, no lo digas."
 )
 
 # Para los videos que no entran en un solo envío se describen los cuadros ya
@@ -41,8 +50,11 @@ _FRAMES_PROMPT = (
     "sola frase, máximo 40 palabras, en español neutro, qué muestra el video "
     "completo. Di qué se ve y qué pasa; si hay frases escritas, cuenta de qué "
     "tratan sin copiarlas palabra por palabra. No inventes información que no "
-    "aparezca. Si no se entiende, di exactamente: 'video no claro'. No repitas "
-    "números, nombres ni datos personales."
+    "aparezca. Si no se entiende, di exactamente: 'video no claro'. Si muestra "
+    "un comprobante, recibo o factura de pago, di el importe con su moneda tal "
+    "como aparece. Nunca repitas números de tarjeta, de cuenta, de folio, de "
+    "teléfono o de documento, ni nombres ni otros datos personales. Si dudas "
+    "de si un número es el importe, no lo digas."
 )
 
 _MAX_CAPTION_CHARS = 400

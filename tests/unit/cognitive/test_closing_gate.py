@@ -21,6 +21,9 @@ from diana.cognitive.closing_gate import (
 
 
 def _close(text: str, **kwargs) -> ClosingVerdict:
+    # These cases describe the VIP's reply AFTER Diana already said goodbye
+    # (2026-11-25: silence only closes a conversation already closed).
+    kwargs.setdefault("outbound_closed", True)
     return closing_verdict(text, **kwargs)
 
 

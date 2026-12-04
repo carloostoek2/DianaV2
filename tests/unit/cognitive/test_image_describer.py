@@ -39,6 +39,32 @@ async def test_prompt_tells_vision_to_ignore_redacted_zones() -> None:
 
 
 @pytest.mark.asyncio
+async def test_prompt_asks_for_the_payment_amount() -> None:
+    """Un comprobante sin su importe no sirve: el prompt pide la cantidad."""
+    vision = _FakeVision(text="comprobante de pago por $1,250.00 MXN")
+    describer = ImageDescriber(vision=vision)
+    await describer.describe(b"img", mime_type="image/jpeg")
+    prompt = vision.last_prompt or ""
+    assert "comprobante" in prompt
+    assert "importe" in prompt
+    assert "moneda" in prompt
+
+
+@pytest.mark.asyncio
+async def test_prompt_still_forbids_personal_data() -> None:
+    """Pedir el importe no abre la puerta a cuentas, folios ni nombres."""
+    vision = _FakeVision(text="una foto")
+    describer = ImageDescriber(vision=vision)
+    await describer.describe(b"img", mime_type="image/jpeg")
+    prompt = vision.last_prompt or ""
+    for forbidden in ("tarjeta", "cuenta", "folio", "documento", "personales"):
+        assert forbidden in prompt
+    # Ante la duda, callar: un importe que falta se recupera, un dato que se
+    # escapa no.
+    assert "Si dudas" in prompt and "no lo digas" in prompt
+
+
+@pytest.mark.asyncio
 async def test_provider_error_returns_none_fail_open() -> None:
     vision = _FakeVision(error=True)
     describer = ImageDescriber(vision=vision)

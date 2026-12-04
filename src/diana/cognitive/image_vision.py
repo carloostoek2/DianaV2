@@ -25,6 +25,13 @@ logger = logging.getLogger(__name__)
 # the prompt still forbids echoing personal data so the caption never surfaces
 # identifiers even on a false-negative edge case. Redacted zones must be
 # ignored completely — never mentioned, never guessed at.
+#
+# The payment amount is the ONE number we want (owner decision, 2026-11-25):
+# a receipt caption without the amount is useless — the model has to know how
+# much the VIP paid. The old blanket "no repitas números" swallowed it too, so
+# the rule now names the amount as the exception and lists the numbers that
+# stay forbidden. When in doubt the prompt says to stay silent: a missing
+# amount is recoverable, a leaked account number is not.
 _SYSTEM_PROMPT = (
     "Describe brevemente qué muestra esta imagen, como si se la describieras "
     "a una amiga por chat. Una sola frase, máximo 40 palabras, en español "
@@ -33,7 +40,10 @@ _SYSTEM_PROMPT = (
     "'imagen no clara'. Si la imagen tiene zonas tapadas con rectángulos "
     "negros (datos ocultos), ignóralas por completo: no las menciones, no "
     "intentes adivinar qué hay debajo y describe solo el resto de la imagen. "
-    "No repitas números, nombres ni datos personales."
+    "Si es un comprobante, recibo o factura de pago, di el importe con su "
+    "moneda tal como aparece. Nunca repitas números de tarjeta, de cuenta, "
+    "de folio, de teléfono o de documento, ni nombres ni otros datos "
+    "personales. Si dudas de si un número es el importe, no lo digas."
 )
 
 _MAX_CAPTION_CHARS = 400

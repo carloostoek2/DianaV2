@@ -7,6 +7,44 @@ La idea no es listar cada modificación del código, sino dejar constancia de la
 ---
 
 
+El comprobante de pago ya dice cuánto se pagó — 2026-11-25
+
+Cuando un VIP mandaba un comprobante de pago, Diana lo describía como "un comprobante de pago con el importe, la fecha y el beneficiario", pero **nunca decía la cantidad**. No era el modelo: era una instrucción nuestra. La descripción terminaba con "no repitas números, nombres ni datos personales", y el importe es un número, así que lo obedecía y se lo callaba. El resultado es que el borrador de Diana no podía decir "recibí tu pago de $1,250": sabía que había un pago, no de cuánto.
+
+- **Qué cambia para ti:** la descripción de un comprobante, recibo o factura ahora incluye el importe con su moneda. Se probó con un comprobante de ejemplo: antes decía "incluye el importe" sin la cifra; ahora dice "una transferencia exitosa por un importe total de $1,250.00 MXN".
+- **Por qué pasaba:** la prohibición de repetir números era una regla general de privacidad. El importe quedó atrapado en ella sin que nadie lo decidiera. Ahora el prompt nombra el importe como la única excepción y enumera lo que sigue prohibido: números de tarjeta, cuenta, folio, teléfono y documento, y nombres. Ante la duda, el modelo calla — un importe que falta se recupera, un dato que se escapa no. Aplica igual a las fotos y a los videos.
+- **Un hueco de privacidad que salió en la misma prueba:** un comprobante con "Cuenta destino: 0123 4567 8901 2345" viajaba con la cuenta **legible**. Ese número no es una tarjeta válida y la etiqueta "cuenta destino" no estaba en la lista de datos que se tapan. Se agregaron las formas reales ("cuenta destino", "cuenta de origen", "cuenta receptora", "cuenta del beneficiario", también en inglés). La palabra suelta "cuenta" se dejó fuera a propósito: un ticket de restaurante dice "Cuenta: $450" y taparlo escondería el importe.
+- **Etiqueta y número en líneas distintas.** En los comprobantes reales el rótulo y la cuenta suelen ir en renglones separados; tapar solo el rótulo dejaba el número a la vista. Ahora, si el renglón con el dato no trae dígitos, se tapa también el siguiente cuando es (casi) solo un número largo. Fechas y nombres no caen en esa regla.
+- Sigue siendo Gemini quien describe las imágenes y nada más se movió en el camino de privacidad: la foto se revisa, se tapa y se verifica en el servidor antes de salir, igual que ayer.
+- Qué vigilar: en la traza y en tu cola, la descripción de un comprobante debe traer la cifra (`[imagen: … por un importe de …]`); si aparece una cuenta legible en una descripción, es un hallazgo. La regla vive en AGENTS.md §4.22 (punto 3b).
+
+---
+
+
+Los saludos se contestan con texto generado, no con plantilla — 2026-11-25
+
+Diana respondía «Hola» y los check-ins cortos («¿cómo estás?», «¿qué tal tu día?») con un pool fijo: «Holis», «Holaa», «Qué tal». Era predecible y sonaba a plantilla, sobre todo cuando la misma frase reaparecía varios días seguidos.
+
+- **Qué cambia para ti:** el turno de saludo corre el pipeline completo y el Generator escribe una respuesta breve y cálida, en las palabras de Diana y acorde a la hora. El clasificador fático sigue decidiendo qué es un saludo corto; lo que cambia es que ya no llena el texto con un pool.
+- **Entrega:** se mantiene el carril fático: con la bandera ON se envía directo (mismas puertas de Atención / frozen / paused) y con la bandera OFF queda en tu cola. Un `escalate`, una doctrina o un cierre silencioso nunca se promueven a ese carril.
+- **Un saludo diario no es una repetición:** el guard H4 ya no escala los saludos generados como `pregunta_repetida`.
+- Los pools quedaron desactivados en el código como referencia, no se borraron. Qué vigilar: los saludos deben sonar naturales y cortos; si uno abre noticias, ofertas o preguntas largas, es un hallazgo. La regla vive en AGENTS.md §4.17.
+
+---
+
+
+El cierre silencioso solo aplica si Diana ya se despidió — 2026-11-25
+
+El candado de cierre leía la despedida del VIP como motivo suficiente para no responder. En la práctica eso dejaba sin contestar la **primera** despedida («Pasa buena noche hermosa») y, al día siguiente, un «Buenos días» podía caer en el mismo silencio porque la lista de acuses también lo reconocía.
+
+- **Qué cambia para ti:** el silencio solo aplica si el último mensaje saliente de Diana fue una despedida y tiene menos de 6 horas (`CLOSED_WINDOW_HOURS`). La primera despedida del VIP se contesta con una despedida corta; solo su confirmación a la despedida de Diana se lee en silencio. Un saludo (`saludar`) nunca cierra.
+- **Por qué 6 horas:** pasado ese plazo, lo que llega es una conversación nueva —«buenos días» a la mañana siguiente— y reabre la charla. No es un cierre pendiente.
+- **Fail-safe:** si no se puede leer el timestamp del último saliente, la conversación cuenta como abierta y el VIP recibe respuesta. Un silencio por accidente es peor que una respuesta de más.
+- Qué vigilar: una primera despedida sin respuesta es un hallazgo; una confirmación («bye», «gracias, igualmente») después de la despedida de Diana puede cerrarse. La regla vive en AGENTS.md §4.26.
+
+---
+
+
 La vigilancia dejó de avisar de lo que Diana contestó sola — 2026-11-23
 
 La vigilancia diaria mandaba todos los días un aviso de "lo que decides no quedó guardado" (C-SHADOW-01, vigilante V7), con 17 a 20 casos por corrida y la instrucción de pasarlo al equipo "hoy". Revisado contra la base real, el aviso no tenía nada que revisar: **todas** las filas de esos dos días eran mensajes que Diana contestó sola en modo automático. En esos turnos la dueña no decidió nada, así que no había ninguna decisión suya que se hubiera podido perder.

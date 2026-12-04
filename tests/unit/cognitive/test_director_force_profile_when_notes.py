@@ -251,8 +251,8 @@ async def test_director_path_retrieved_profile_and_opd_fence() -> None:
 
 
 @pytest.mark.asyncio
-async def test_early_exit_greeting_still_skips_profile() -> None:
-    """Pure greeting early-exit still does not require/retrieve profile."""
+async def test_greeting_runs_full_pipeline_generated() -> None:
+    """2026-11-25: pure greeting is no longer an early exit; full pipeline runs."""
     vip_id = uuid4()
     repo = _FakeProfilesRepo(
         {"facts": {}, "notes": [{"date": "2026-09-01", "text": "nota"}]}
@@ -268,9 +268,13 @@ async def test_early_exit_greeting_still_skips_profile() -> None:
                 needs_profile=False,
                 needs_history=False,
                 needs_context=False,
-            )
+            ),
+            EvaluationProfile(
+                naturalness=0.9, precision=0.8, doctrine=0.85, consistency=0.9,
+                safety=0.95, coverage=0.7, empathy=0.8,
+            ),
         ],
-        text_responses=[],  # no Generator call expected
+        text_responses=["Holaa amor 😊"],
     )
     cut = make_pure_greeting_cut(TurnClassifier())
     director, trace = _make_director(
@@ -284,11 +288,10 @@ async def test_early_exit_greeting_still_skips_profile() -> None:
     turn = IncomingTurn(turn_id=uuid4(), chat_id=16, text="hola", vip_id=vip_id)
     decision = await director.handle_turn(turn)
 
-    assert decision.reason == "plantilla_saludo"
-    assert decision.draft_text == "Holis 😁"
-    assert trace.get(turn.turn_id, "plan") is None
-    assert trace.get(turn.turn_id, "retrieved") is None
-    assert trace.get(turn.turn_id, "prompt_text") is None
+    assert decision.reason == "saludo_generado"
+    assert decision.draft_text == "Holaa amor 😊"
+    assert trace.get(turn.turn_id, "plan") is not None
+    assert trace.get(turn.turn_id, "prompt_text") is not None
 
 
 @pytest.mark.asyncio

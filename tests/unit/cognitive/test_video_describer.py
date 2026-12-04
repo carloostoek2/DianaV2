@@ -91,6 +91,20 @@ async def test_frames_are_described_in_a_single_call() -> None:
 
 
 @pytest.mark.asyncio
+async def test_both_prompts_ask_for_the_payment_amount() -> None:
+    """Igual que en las fotos: si se ve un comprobante, se dice el importe."""
+    whole = _Provider("un video")
+    await VideoDescriber(vision=whole).describe(b"mp4", mime_type="video/mp4")
+    frames = _MultiProvider()
+    await VideoDescriber(vision=frames).describe_frames(
+        [b"cuadro-1"], mime_type="image/jpeg"
+    )
+    for prompt in (whole.seen_prompt or "", frames.seen_prompt or ""):
+        assert "importe" in prompt and "moneda" in prompt
+        assert "personales" in prompt
+
+
+@pytest.mark.asyncio
 async def test_without_frames_nothing_is_sent() -> None:
     provider = _MultiProvider()
     caption = await VideoDescriber(vision=provider).describe_frames(

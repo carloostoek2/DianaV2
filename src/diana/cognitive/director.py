@@ -15,12 +15,18 @@ from __future__ import annotations
 
 import logging
 import random
+from datetime import UTC, datetime, timedelta
 from collections.abc import Mapping, Sequence
 from typing import Any
 from uuid import UUID
 
 from diana.cognitive.album_collapse import collapse_album_runs
-from diana.cognitive.closing_gate import DEFAULT_MAX_WORDS, closing_verdict
+from diana.cognitive.closing_gate import (
+    CLOSED_WINDOW_HOURS,
+    DEFAULT_MAX_WORDS,
+    closing_verdict,
+    outbound_is_closing,
+)
 from diana.cognitive.analyst import Analyst
 from diana.cognitive.context_builder import ContextBuilder
 from diana.cognitive.decider import Decider
@@ -49,6 +55,7 @@ from diana.cognitive.template_gate import (
     TemplateGate,
     TemplateRule,
     PhaticLightContext,
+    GENERATED_GREETING_REASON,
     checkin_reason_for,
     detect_phatic_subtype,
     pick_checkin_reply,
@@ -445,7 +452,11 @@ class CognitiveDirector:
         timings: dict[str, float] = {}
 
         await self._status.transition(turn_id, TurnStatus.ANALYZING)
-        analyst_input, last_outbound_text = await self._build_analyst_input(turn)
+        (
+            analyst_input,
+            last_outbound_text,
+            last_outbound_ts,
+        ) = await self._build_analyst_input(turn)
         # On AnalystSchemaInvalidError: do not store partial comprehension; re-raise.
         with TimingContext("analyst") as tc:
             comprehension = await self._analyst.analyze(analyst_input)
@@ -463,7 +474,7 @@ class CognitiveDirector:
         # Director-only flag the Decider turns into ``silent_close``; stored
         # with the comprehension so the shadow re-decision sees the same fact.
         comprehension = await self._maybe_mark_closing(
-            turn, comprehension, last_outbound_text
+            turn, comprehension, last_outbound_text, last_outbound_ts
         )
         await self._store(turn_id, "comprehension", comprehension)
         # operacion_match is traced right before EVERY exit below (early exits
@@ -476,10 +487,27 @@ class CognitiveDirector:
             comprehension.risk,
         )
 
-        # Post-Analyst pure-greeting cut: pool draft; send when phatic_auto_send.
-        # Prefer before H4 so pure saludo never escalates as pregunta_repetida.
+        # 2026-11-25: short greetings / check-ins are no longer answered from a
+        # fixed pool (it sounded artificial). The turn runs the full pipeline so
+        # the Generator writes a brief reply; the Decider still owns safety and
+        # risk, and an ``approve`` is promoted to the phatic send lane below.
+        phatic_generated = bool(
+            (
+                self._pure_greeting_cut is not None
+                and self._pure_greeting_cut(turn.text, comprehension)
+            )
+            or (
+                self._checkin_cut is not None
+                and self._checkin_cut(turn.text, comprehension)
+            )
+        )
+        if phatic_generated:
+            logger.info("👋 Saludo corto — respuesta generada (sin plantilla)")
+
+        # Legacy pool lanes (kept for reference, disabled: ``False and``).
         if (
-            self._pure_greeting_cut is not None
+            False
+            and self._pure_greeting_cut is not None
             and self._saludo_response_pool
         ):
             if self._pure_greeting_cut(turn.text, comprehension):
@@ -506,7 +534,7 @@ class CognitiveDirector:
 
         # Post-Analyst check-in cut: pools + light context; send when phatic_auto_send.
         # Runs only when pure-greeting cut did not fire. Never Holis pool.
-        if self._checkin_cut is not None:
+        if False and self._checkin_cut is not None:
             if self._checkin_cut(turn.text, comprehension):
                 subtype = detect_phatic_subtype(turn.text) or "checkin_bienestar"
                 if subtype.startswith("checkin_"):
@@ -564,6 +592,8 @@ class CognitiveDirector:
             # AGENTS §4.26: three farewells in a row are not a repetition bug.
             # The closing gate already decided this turn needs no reply.
             and not comprehension.closing_without_reply
+            # A greeting every morning is not a repetition bug either.
+            and not phatic_generated
         ):
             recent = await self._recent_intents.get_recent_intents(
                 turn.chat_id,
@@ -778,6 +808,18 @@ class CognitiveDirector:
                 draft_text=draft,
                 mode_restriction_applied=base.mode_restriction_applied,
             )
+            # Generated greeting: an ``approve`` goes out through the phatic
+            # lane (same Atención / frozen / paused / media gates as before;
+            # flag off there demotes to the owner's queue). Escalate,
+            # doctrine and silent_close are never promoted.
+            if phatic_generated and decision.action == "approve":
+                decision = decision.model_copy(
+                    update={
+                        "action": "send" if self._phatic_auto_send else "approve",
+                        "reason": GENERATED_GREETING_REASON,
+                        "mode_restriction_applied": None,
+                    }
+                )
         timings["decider_ms"] = tc.elapsed_ms
         await self._store(turn_id, "decision", decision)
 
@@ -800,7 +842,7 @@ class CognitiveDirector:
 
     async def _build_analyst_input(
         self, turn: IncomingTurn
-    ) -> tuple[AnalystInput, str | None]:
+    ) -> tuple[AnalystInput, str | None, Any]:
         """Fetch chat-scoped history and map to contract historial_reciente (R1).
 
         - Over-fetches raw rows so bot/unknown filtering still yields up to
@@ -836,6 +878,7 @@ class CognitiveDirector:
                 voice_tags=voice_tags,
             ),
             self._last_outbound_text(raw),
+            self._last_outbound_ts(raw),
         )
 
     @staticmethod
@@ -850,6 +893,31 @@ class CognitiveDirector:
                 text = row.get("text")
                 return None if text is None else str(text)
         return None
+
+    @staticmethod
+    def _last_outbound_ts(raw: list[dict]) -> Any:
+        """Timestamp of the last owner-side line (str/datetime), or None."""
+        for row in reversed(raw):
+            if isinstance(row, dict) and str(row.get("role") or "") == "owner":
+                return row.get("timestamp")
+        return None
+
+    @staticmethod
+    def _outbound_is_recent(ts: Any) -> bool:
+        """True when ``ts`` is within the closed window. Unknown → False.
+
+        Fail-safe: if we cannot tell when Diana said goodbye, the conversation
+        counts as open and the VIP gets an answer.
+        """
+        if ts is None:
+            return False
+        try:
+            when = ts if isinstance(ts, datetime) else datetime.fromisoformat(str(ts))
+        except (TypeError, ValueError):
+            return False
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=UTC)
+        return datetime.now(UTC) - when <= timedelta(hours=CLOSED_WINDOW_HOURS)
 
     async def _catalog_vocabulary(
         self, channel_type: str
@@ -1011,6 +1079,7 @@ class CognitiveDirector:
         turn: IncomingTurn,
         comprehension: Comprehension,
         last_outbound_text: str | None,
+        last_outbound_ts: Any = None,
     ) -> Comprehension:
         """Set ``closing_without_reply`` from the closing gate.
 
@@ -1043,6 +1112,10 @@ class CognitiveDirector:
             last_outbound_text=last_outbound_text,
             max_words=self._silent_close_max_words,
             model_says_no_reply=bool(comprehension.suggested_no_reply),
+            outbound_closed=(
+                outbound_is_closing(last_outbound_text)
+                and self._outbound_is_recent(last_outbound_ts)
+            ),
         )
         await self._store(
             turn.turn_id,
