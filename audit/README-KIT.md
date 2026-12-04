@@ -1,9 +1,14 @@
 # Kit de auditoría de contratos — DianaV2
 
-## Qué contiene (versión 2026-10-15)
+## Qué contiene (versión 2026-10-24)
 - `audit/ESTADO-ACTUAL.md` — el semáforo de hoy por contrato y el orden de lo siguiente. Empieza por aquí.
+- `audit/ESTRATEGIA-EQUIPO-CONTRATOS.md` — estrategia de despliegue en paralelo del equipo de 13 agentes para las Rondas 1 a 6.
 - `.claude/skills/contract-proof/` — el método (niveles E0–E4, sabotaje, patrones de prueba).
-- `.claude/agents/` — 6 agentes: cartógrafo, rastreador, probador, saboteador, auditor de banderas, árbitro.
+- `.claude/agents/` — 13 agentes especializados:
+  - **Dirección:** `00-coordinador-rondas`.
+  - **Exploración y búsqueda (solo lectura):** `01-cartografo-contratos`, `02-rastreador-cableado`, `05-auditor-banderas`, `07-inspector-datos`, `08-buscador-silencios`.
+  - **Pruebas, privacidad, sabotaje y vigilancia:** `03-probador-efectos`, `04-saboteador`, `09-auditor-privacidad`, `10-ingeniero-vigilantes`.
+  - **Dictamen y post-auditoría (con OK de la dueña):** `06-arbitro-reportero`, `11-cirujano-arreglos`, `12-alineador-documentos`.
 - `audit/tools/wiring_scan.py` — escáner estático de cableado.
 - `audit/contracts/` — 3 contratos piloto ya trazados.
 - `audit/ENTORNO.md` — cómo correr las pruebas aquí (venv, Docker, copia de la base real).
