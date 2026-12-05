@@ -206,6 +206,7 @@ class Decider:
                 evaluation=evaluation,
                 draft_text=None,
                 mode_restriction_applied=None,
+                closing_kind=comprehension.closing_kind,
             )
 
         # 5–6a. Autonomous send / threshold-miss fallback (flag only; mode audit).

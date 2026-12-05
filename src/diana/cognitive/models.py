@@ -209,6 +209,13 @@ class Comprehension(BaseModel):
     # into ``action="silent_close"``. Default False keeps historical JSONB
     # rows and the shadow re-decision compatible.
     closing_without_reply: bool = False
+    # Director-only, same contract: WHICH door of the closing gate fired —
+    # "farewell" | "ack" | "model" | "emoji". ``emoji`` is the explicit
+    # product rule (2026-12-05): a burst of only emojis always closes, even in
+    # supervised mode, because there is no coherent text to generate. The
+    # orchestrator reads it from the Decision; traces keep it for /traza.
+    # Default None keeps historical JSONB rows compatible.
+    closing_kind: str | None = None
     # Analyst's own read of the same question (AGENTS §4.26, 2026-11-10): the
     # turn expects no written reply. It is a SUGGESTION — the Director accepts
     # it only when every deterministic door of ``closing_gate`` passes (no
@@ -400,6 +407,11 @@ class Decision(BaseModel):
     evaluation: EvaluationProfile
     draft_text: str | None = None
     mode_restriction_applied: str | None = None
+    # WHICH closing door fired, when ``action == "silent_close"`` (farewell /
+    # ack / model / emoji). The orchestrator uses ``emoji`` to close the turn
+    # even in supervised mode (explicit product rule, 2026-12-05); the other
+    # kinds keep the L1+L2 double door unchanged.
+    closing_kind: str | None = None
 
 
 # Public alias: Director handle_turn argument (no ORM-shaped type).

@@ -7,11 +7,12 @@ import logging
 from pathlib import Path
 
 from diana.application.vip_history_seed import HistoryLine, map_raw_messages_to_lines
+from diana.infrastructure.telethon.entities import resolve_entity
+from diana.infrastructure.telethon.session import telethon_session_lock
 
 logger = logging.getLogger("diana.infrastructure.telethon")
 
 _FLOOD_WAIT_MAX_RETRIES = 5
-_SESSION_LOCK = asyncio.Lock()
 
 # Tope de peso para traer la media del historial. Es más alto que el tope de
 # la Bot API porque esta descarga va por la cuenta personal: los videos que no
@@ -70,28 +71,6 @@ async def _message_to_record(msg: object, diana_id: int) -> dict:
         "is_diana": bool(is_out or (sender_id == diana_id)),
         "media_kind": media_kind,
     }
-
-
-async def _resolve_entity(client: object, user_id: int, username: str | None) -> object:
-    errors: list[str] = []
-    for spec in (user_id, f"@{username}" if username else None):
-        if spec is None:
-            continue
-        try:
-            return await client.get_entity(spec)  # type: ignore[attr-defined]
-        except Exception as exc:
-            errors.append(f"{spec}: {type(exc).__name__}: {exc}")
-
-    async for dialog in client.iter_dialogs():  # type: ignore[attr-defined]
-        entity = dialog.entity
-        if getattr(entity, "id", None) == user_id:
-            return entity
-
-    detail = "; ".join(errors) if errors else "sin intentos previos"
-    raise ValueError(
-        f"Could not resolve VIP entity user_id={user_id} "
-        f"(username={username!r}). {detail}"
-    )
 
 
 async def _attach_media(client: object, msg: object, record: dict) -> bool:
@@ -183,8 +162,9 @@ class TelethonVipHistoryFetcher:
     ) -> list[HistoryLine]:
         from telethon import TelegramClient
 
-        # One Telethon session at a time (SQLite session file).
-        async with _SESSION_LOCK:
+        # One Telethon session at a time (SQLite session file), shared with the
+        # reaction sender so both adapters never open it concurrently.
+        async with telethon_session_lock():
             client = TelegramClient(self._session, self._api_id, self._api_hash)
             try:
                 await client.connect()
@@ -192,7 +172,7 @@ class TelethonVipHistoryFetcher:
                     raise RuntimeError(
                         f"Telethon session not authorized: {self._session}.session"
                     )
-                entity = await _resolve_entity(client, user_id, username)
+                entity = await resolve_entity(client, user_id, username)
                 raw = await _fetch_raw_messages(
                     client, entity, limit, self._media_limit
                 )

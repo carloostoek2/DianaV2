@@ -151,6 +151,7 @@ def make_director(
     persona_semantic_shadow: Any | None = None,
     silent_close: bool = False,
     silent_close_max_words: int = 8,
+    emoji_only_silent_close: bool = False,
 ) -> tuple[CognitiveDirector, InMemoryTraceStore, InMemoryMessageHistory]:
     history = history_port or InMemoryMessageHistory()
     trace = InMemoryTraceStore()
@@ -175,6 +176,8 @@ def make_director(
     if silent_close:
         director_kwargs["feature_silent_close_enabled"] = True
         director_kwargs["silent_close_max_words"] = silent_close_max_words
+    if emoji_only_silent_close:
+        director_kwargs["feature_emoji_only_silent_close_enabled"] = True
     director = CognitiveDirector(
         analyst=Analyst(fake_llm),
         planner=Planner(),
@@ -2735,6 +2738,58 @@ async def test_closing_gate_emits_silent_close_for_farewell() -> None:
     assert decision.draft_text == "Que descanses, amor"
     assert trace.get(turn.turn_id, "comprehension")["closing_without_reply"] is True
     assert trace.get(turn.turn_id, "closing_gate")["is_closing"] is True
+
+
+@pytest.mark.asyncio
+async def test_emoji_only_closes_even_with_an_open_conversation() -> None:
+    """2026-12-05: solo emojis no se contesta con texto, sin esperar cierre."""
+    llm = FakeLLM(
+        structured_responses=[
+            _comprehension(intent="otro", emotion="positiva"),
+            _profile(safety=0.9),
+        ],
+        text_responses=["Qué lindo, amor"],
+    )
+    director, trace, _ = make_director(
+        llm,
+        silent_close=True,
+        emoji_only_silent_close=True,
+        # Sin historial: Diana no se despidió antes. El emoji cierra igual.
+    )
+    turn = _turn(text="😍")
+
+    decision = await director.handle_turn(turn)
+
+    assert decision.action == "silent_close"
+    assert decision.closing_kind == "emoji"
+    comprehension = trace.get(turn.turn_id, "comprehension")
+    assert comprehension["closing_without_reply"] is True
+    assert comprehension["closing_kind"] == "emoji"
+    assert trace.get(turn.turn_id, "closing_gate")["reason"] == "emoji_only"
+
+
+@pytest.mark.asyncio
+async def test_emoji_only_flag_off_keeps_the_normal_flow() -> None:
+    """Kill-switch: con la bandera apagada el emoji vuelve al pipeline."""
+    llm = FakeLLM(
+        structured_responses=[
+            _comprehension(intent="otro", emotion="positiva"),
+            _profile(safety=0.9),
+        ],
+        text_responses=["Qué lindo, amor"],
+    )
+    director, trace, _ = make_director(
+        llm, silent_close=True, emoji_only_silent_close=False
+    )
+    turn = _turn(text="😍")
+
+    decision = await director.handle_turn(turn)
+
+    assert decision.action != "silent_close"
+    assert decision.closing_kind is None
+    comprehension = trace.get(turn.turn_id, "comprehension")
+    assert comprehension["closing_without_reply"] is False
+    assert comprehension["closing_kind"] is None
 
 
 @pytest.mark.asyncio

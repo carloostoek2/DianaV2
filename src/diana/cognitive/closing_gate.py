@@ -22,25 +22,38 @@ Doors (any rejection wins; order matters only for the reported reason):
 
 1. ``media_unverified`` — a photo/video nobody looked at never closes.
 2. emotion molesta / triste / ansiosa / urgente, or ``risk != "bajo"``.
-3. ``?`` / ``¿`` anywhere in the inbound text — a question is never a closing,
-   not even an exact farewell (``"ok?"``, ``"¿bye?"``). It is checked on the
-   RAW text because :func:`normalize` strips those marks from token edges.
-4. more than ``max_words`` words — closed-list path only: the cap exists
+3. ``?`` / ``¿`` (or a question emoji) anywhere in the inbound text — a
+   question is never a closing, not even an exact farewell (``"ok?"``,
+   ``"¿bye?"``). It is checked on the RAW text because :func:`normalize`
+   strips those marks from token edges.
+4. an emoji-only burst → closing, whatever the conversation state. "Solo
+   emojis" means the message carries emojis and nothing else: no words, no
+   digits, only emoji characters, their modifiers and punctuation. It is an
+   explicit product rule (2026-12-05): the VIP gets no written reply, only a
+   read receipt (and, when wired, a reaction). This door deliberately skips
+   the "conversation already closed" precondition: an emoji arrives at any
+   point in the chat and answering it produces incoherent text. It also skips
+   the greeting door — a wave emoji (👋) is acknowledged with the reaction,
+   not with generated text. Exception: if Diana's last line is a question, the
+   emoji is treated as its answer (👍 to "¿te mando el video?") and the turn
+   keeps the normal flow, exactly like a text acknowledgement.
+5. more than ``max_words`` words — closed-list path only: the cap exists
    because the list cannot read, and the Analyst (path 2) did read.
-5. exact farewell → closing. A farewell wins over an OUR open question ("bye"
+6. exact farewell → closing. A farewell wins over an OUR open question ("bye"
    after "¿te mando el video?" still closes: the VIP is leaving); that
    outbound-question gate applies to acknowledgements only, never to a
    farewell (same rule as the Product contract in AGENTS §4.26).
-6. exact acknowledgement → closing **unless** the last outbound message asked
+7. exact acknowledgement → closing **unless** the last outbound message asked
    a question (an "ok" that answers a question is not a closing).
-7. path 2 adds two doors of its own: a greeting (``intent == "saludar"``)
+8. path 2 adds two doors of its own: a greeting (``intent == "saludar"``)
    always deserves its answer, and a turn that mentions money always does.
-8. near-miss explanations (money / request / promise tokens) only feed the
+9. near-miss explanations (money / request / promise tokens) only feed the
    rejection reason when the text did not match exactly.
 
 Nothing here is persisted. The reason explains a rejection in memory/logs; what
-survives the turn is the boolean ``comprehension.closing_without_reply`` plus
-the ``silent_close`` decision — production traces do not store the verdict.
+survives the turn is the boolean ``comprehension.closing_without_reply`` (plus
+``closing_kind``) and the ``silent_close`` decision — production traces do not
+store the verdict.
 """
 
 from __future__ import annotations
@@ -62,6 +75,7 @@ __all__ = [
     "VOCATIVE_PHRASES",
     "ClosingVerdict",
     "closing_verdict",
+    "is_emoji_only",
     "normalize",
     "split_burst",
 ]
@@ -342,6 +356,96 @@ def _strip_invisible(text: str) -> str:
     return "".join(ch for ch in kept if ch not in _INVISIBLE)
 
 
+#: Bloques Unicode que Telegram presenta como emoji. La lista es deliberadamente
+#: conservadora: un carácter fuera de estos rangos (una letra, un dígito, ``$``)
+#: mantiene el turno en el flujo normal. Las variantes de presentación, los
+#: tonos de piel, los selectores de variación y los ZWJ se aceptan como parte
+#: de una secuencia emoji.
+_EMOJI_RANGES: tuple[tuple[int, int], ...] = (
+    (0x1F000, 0x1FAFF),  # pictogramas, emoticonos, transporte, símbolos, banderas
+    (0x2600, 0x27BF),  # símbolos misceláneos y dingbats (❤, ✅, ✨, ☺)
+    (0x2B00, 0x2BFF),  # estrellas, flechas y formas con presentación emoji
+    (0x2194, 0x2199),  # flechas ↔ ↕
+    (0x21A9, 0x21AA),  # ↩ ↪
+    (0x231A, 0x231B),  # ⌚ ⌛
+    (0x2328, 0x2328),  # ⌨
+    (0x23CF, 0x23CF),  # ⏏
+    (0x23E9, 0x23F3),  # ⏩ … ⏳
+    (0x23F8, 0x23FA),  # ⏸ ⏹ ⏺
+    (0x24C2, 0x24C2),  # Ⓜ
+    (0x25AA, 0x25AB),  # ▪ ▫
+    (0x25B6, 0x25B6),  # ▶
+    (0x25C0, 0x25C0),  # ◀
+    (0x25FB, 0x25FE),  # ◻ … ◾
+    (0x2934, 0x2935),  # ⤴ ⤵
+    (0x3030, 0x3030),  # 〰
+    (0x303D, 0x303D),  # 〽
+    (0x3297, 0x3297),  # ㊗
+    (0x3299, 0x3299),  # ㊙
+    (0x203C, 0x203C),  # ‼
+    (0x2049, 0x2049),  # ⁉
+)
+#: Componentes de una secuencia emoji: selectores de variación, ZWJ, keycap y
+#: etiquetas de subdivisiones (banderas compuestas).
+_EMOJI_COMPONENTS = frozenset(
+    {0x200D, 0x20E3, 0xFE0E, 0xFE0F} | set(range(0xE0020, 0xE0080))
+)
+#: Emojis que preguntan: el turno no se cierra aunque no traiga ``?``.
+_QUESTION_EMOJIS = frozenset({"❓", "❔", "⁉"})
+#: Puntuación que puede acompañar a un emoji sin convertirlo en texto.
+_EMOJI_ONLY_PUNCTUATION = frozenset(_STRIP_CHARS) - frozenset("?¿")
+#: Keycaps (1️⃣, #️⃣): el dígito base solo cuenta como emoji cuando lo sigue
+#: el selector de variación y el U+20E3. Un "1" suelto sigue siendo texto.
+_KEYCAP_BASES = frozenset("0123456789#*")
+_KEYCAP_SUFFIX = "⃣"
+_KEYCAP_SUFFIX_VS16 = "️⃣"
+
+
+def _is_emoji_codepoint(char: str) -> bool:
+    code_point = ord(char)
+    if code_point in _EMOJI_COMPONENTS:
+        return True
+    return any(start <= code_point <= end for start, end in _EMOJI_RANGES)
+
+
+def is_emoji_only(text: str) -> bool:
+    """True when the message is nothing but emojis (no words, no digits).
+
+    Used by the closing gate as an explicit product rule (2026-12-05): a VIP
+    who sends only emojis gets no written reply. Punctuation around the emojis
+    is ignored (``"❤️!"`` is still emoji-only); anything alphanumeric keeps the
+    turn in the normal pipeline. Keycap sequences (``"1️⃣"``) count as emojis;
+    a bare digit never does.
+    """
+    if not text:
+        return False
+    chars = str(text)
+    index = 0
+    found = False
+    while index < len(chars):
+        char = chars[index]
+        if char.isspace() or char in _EMOJI_ONLY_PUNCTUATION:
+            index += 1
+            continue
+        if char in _KEYCAP_BASES:
+            if chars[index + 1 : index + 3] == _KEYCAP_SUFFIX_VS16:
+                found = True
+                index += 3
+                continue
+            if chars[index + 1 : index + 2] == _KEYCAP_SUFFIX:
+                found = True
+                index += 2
+                continue
+            return False
+        if _is_emoji_codepoint(char):
+            found = True
+            index += 1
+            continue
+        return False
+    return found
+
+
+
 def _normalize_token(token: str) -> str:
     """Lowercase token with laughs folded and 3+ char runs collapsed.
 
@@ -493,6 +597,7 @@ def closing_verdict(
     max_words: int = DEFAULT_MAX_WORDS,
     model_says_no_reply: bool = False,
     outbound_closed: bool = False,
+    emoji_only_enabled: bool = True,
 ) -> ClosingVerdict:
     """Decide whether ``text`` closes the turn without a written reply.
 
@@ -503,6 +608,11 @@ def closing_verdict(
     itself a farewell, recent enough (see :func:`outbound_is_closing` and
     :data:`CLOSED_WINDOW_HOURS`). Without it nothing closes: the VIP's first
     farewell is answered with a short farewell.
+
+    Exception (2026-12-05): an emoji-only turn closes regardless of
+    ``outbound_closed`` (``emoji_only_enabled``). It is not a discretionary
+    silence: the VIP sent no words, the bot answers with a read receipt and a
+    reaction instead of generated text that cannot be coherent.
 
     Two paths (AGENTS §4.26):
 
@@ -522,8 +632,27 @@ def closing_verdict(
     # a message that asks something, not even an exact farewell ("¿bye?").
     # Raw text on purpose — ``normalize`` strips ``?``/``¿`` from token edges.
     raw = str(text or "")
-    if "?" in raw or "¿" in raw:
+    if "?" in raw or "¿" in raw or any(ch in raw for ch in _QUESTION_EMOJIS):
         return ClosingVerdict(False, "question")
+
+    messages = split_burst(text)
+    if not messages:
+        return ClosingVerdict(False, "empty")
+
+    # Explicit product rule (2026-12-05): a burst made only of emojis is never
+    # answered with text. This door runs BEFORE the "conversation already
+    # closed" precondition: an emoji can arrive at any point, and answering it
+    # is what produced incoherent replies. Safety doors above still win.
+    #
+    # Exception: when Diana's last message ASKED something, the emoji is an
+    # answer (👍 to "¿te mando el video?"), not a bare reaction. Losing a yes/no
+    # answer would be worse than writing a short reply, so it keeps the normal
+    # flow — same door as a text acknowledgement.
+    if emoji_only_enabled and all(is_emoji_only(message) for message in messages):
+        if _last_line_asks(last_outbound_text):
+            return ClosingVerdict(False, "open_question")
+        return ClosingVerdict(True, "emoji_only", "emoji")
+
     # 2026-11-25: silence only closes a conversation Diana ALREADY closed. The
     # first farewell of the VIP gets a short farewell back; only the VIP's
     # reply to that farewell ("bye", "gracias igual") is read in silence.
@@ -532,10 +661,6 @@ def closing_verdict(
     # A greeting always deserves its answer, whatever the list says.
     if str(intent or "").strip().lower() == "saludar":
         return ClosingVerdict(False, "greeting")
-
-    messages = split_burst(text)
-    if not messages:
-        return ClosingVerdict(False, "empty")
 
     verdicts = [
         _message_verdict(

@@ -249,6 +249,7 @@ def _build(
     clock: object | None = None,
     delay_policy: FixedDelayPolicy | None = None,
     behavior_override: object | None = None,
+    reaction_sender: object | None = None,
     daily_limit: object | None = None,
     turns: InMemoryTurnStore | None = None,
     persona_catalog_provider: object | None = None,
@@ -279,6 +280,7 @@ def _build(
         clock=clock or ImmediateClock(),
         delay_policy=delay_policy or FixedDelayPolicy(),
         feature_advanced_behavior=feature_advanced_behavior,
+        reaction_sender=reaction_sender,  # type: ignore[arg-type]
     )
     coordinator = TurnCoordinator(
         turns,
@@ -6814,13 +6816,27 @@ class _FakeOutcomeLogRecording:
         return None
 
 
-def _silent_decision() -> Decision:
+def _silent_decision(*, closing_kind: str | None = None) -> Decision:
     return Decision(
         action="silent_close",
         reason="cierre_sin_respuesta",
         evaluation=_eval(),
         draft_text="Que descanses, amor",
+        closing_kind=closing_kind,
     )
+
+
+class _RecordingReaction:
+    def __init__(self) -> None:
+        self.calls: list[tuple[int, int]] = []
+
+    async def react(self, chat_id: int, message_id: int) -> None:
+        self.calls.append((chat_id, message_id))
+
+
+class _BrokenReaction:
+    async def react(self, chat_id: int, message_id: int) -> None:
+        raise RuntimeError("telethon down")
 
 
 @pytest.mark.asyncio
@@ -6905,6 +6921,86 @@ async def test_silent_close_wired_but_autonomy_off_demotes_to_owner() -> None:
     # No se marca leído: el turno sigue siendo de la dueña.
     assert g["actuator"].read_count() == 0
     assert g["actuator"].send_count() == 0
+
+
+@pytest.mark.asyncio
+async def test_emoji_only_silent_close_ignores_the_autonomy_double_door() -> None:
+    """2026-12-05: solo emojis se cierra en cualquier modo y además reacciona."""
+    sender = _RecordingReaction()
+    g = _build(
+        FakeDirector(_silent_decision(closing_kind="emoji")),
+        wire_autonomous=True,
+        feature_autonomous_mode=False,  # L1 apagado: no importa para emojis
+        global_mode="supervised",
+        reaction_sender=sender,
+    )
+
+    turn_id = await g["orch"].handle_vip_message(_vip(vip_id=uuid4()))
+
+    stored = await g["turns"].get(turn_id)
+    assert stored is not None and stored.status == "closed_no_reply"
+    assert g["actuator"].read_count() == 1
+    assert g["actuator"].send_count() == 0
+    assert sender.calls == [(100, 11)]
+    assert await g["approvals"].get_by_turn(turn_id) is None
+
+
+@pytest.mark.asyncio
+async def test_autonomous_silent_close_leaves_a_reaction() -> None:
+    sender = _RecordingReaction()
+    g = _build(
+        FakeDirector(_silent_decision()),
+        wire_autonomous=True,
+        feature_autonomous_mode=True,
+        global_mode="autonomous",
+        delivery_mode="autonomous",
+        reaction_sender=sender,
+    )
+
+    turn_id = await g["orch"].handle_vip_message(_vip(vip_id=uuid4()))
+
+    stored = await g["turns"].get(turn_id)
+    assert stored is not None and stored.status == "closed_no_reply"
+    assert sender.calls == [(100, 11)]
+
+
+@pytest.mark.asyncio
+async def test_a_refused_reaction_never_reopens_the_silent_close() -> None:
+    """La reacción es best-effort: si Telegram la rechaza, el cierre se queda."""
+    g = _build(
+        FakeDirector(_silent_decision()),
+        wire_autonomous=True,
+        feature_autonomous_mode=True,
+        global_mode="autonomous",
+        delivery_mode="autonomous",
+        reaction_sender=_BrokenReaction(),
+    )
+
+    turn_id = await g["orch"].handle_vip_message(_vip(vip_id=uuid4()))
+
+    stored = await g["turns"].get(turn_id)
+    assert stored is not None and stored.status == "closed_no_reply"
+    assert g["actuator"].read_count() == 1
+    assert g["actuator"].send_count() == 0
+
+
+@pytest.mark.asyncio
+async def test_supervised_farewell_silent_close_does_not_react() -> None:
+    """Despedida en supervisado: decide la dueña; no hay reacción anticipada."""
+    sender = _RecordingReaction()
+    g = _build(
+        FakeDirector(_silent_decision()),
+        wire_autonomous=True,
+        feature_autonomous_mode=False,
+        global_mode="supervised",
+        reaction_sender=sender,
+    )
+
+    turn_id = await g["orch"].handle_vip_message(_vip(vip_id=uuid4()))
+
+    stored = await g["turns"].get(turn_id)
+    assert stored is not None and stored.status == "pending_approval"
+    assert sender.calls == []
 
 
 @pytest.mark.asyncio

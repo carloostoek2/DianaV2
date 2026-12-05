@@ -74,7 +74,7 @@ Principios rectores (no negociables):
 6. Toda decisión es reconstruible a partir de objetos persistidos.
 7. El Turn Coordinator garantiza la serialización por chat (REQ-NFR-02).
 
-Regla de oro: Todos los nuevos comportamientos de Fase 3+ están envueltos en feature flags (FEATURE_AUTONOMOUS_MODE, FEATURE_RECONTACT_ENABLED, FEATURE_PROMO_ENABLED, FEATURE_CALIBRATION_ENABLED, FEATURE_ADVANCED_BEHAVIOR, FEATURE_GENERAL_MODE_ENABLED, FEATURE_LINK_ENABLED, FEATURE_QUALITY_FEEDBACK_ENABLED, FEATURE_SANDBOX_AUTO_SEND, FEATURE_GRAY_ZONE_PROPOSAL_ENABLED, FEATURE_AUTONOMY_READINESS_ENABLED con sus derivados FEATURE_AUTONOMY_COINCIDENCE_ENABLED, FEATURE_AUTONOMY_QUALITY_ENABLED, FEATURE_AUTONOMY_RECOMMENDATION_ENABLED, FEATURE_IMAGE_VISION_ENABLED, FEATURE_VIDEO_VISION_ENABLED, FEATURE_SILENT_CLOSE_ENABLED, y los flags de evolución de agente). Si un flag está desactivado, el sistema se comporta como en la fase anterior. Excepción documentada: los eventos temporales no tienen flag (siempre cableados).
+Regla de oro: Todos los nuevos comportamientos de Fase 3+ están envueltos en feature flags (FEATURE_AUTONOMOUS_MODE, FEATURE_RECONTACT_ENABLED, FEATURE_PROMO_ENABLED, FEATURE_CALIBRATION_ENABLED, FEATURE_ADVANCED_BEHAVIOR, FEATURE_GENERAL_MODE_ENABLED, FEATURE_LINK_ENABLED, FEATURE_QUALITY_FEEDBACK_ENABLED, FEATURE_SANDBOX_AUTO_SEND, FEATURE_GRAY_ZONE_PROPOSAL_ENABLED, FEATURE_AUTONOMY_READINESS_ENABLED con sus derivados FEATURE_AUTONOMY_COINCIDENCE_ENABLED, FEATURE_AUTONOMY_QUALITY_ENABLED, FEATURE_AUTONOMY_RECOMMENDATION_ENABLED, FEATURE_IMAGE_VISION_ENABLED, FEATURE_VIDEO_VISION_ENABLED, FEATURE_SILENT_CLOSE_ENABLED, FEATURE_EMOJI_ONLY_SILENT_CLOSE_ENABLED, FEATURE_SILENT_CLOSE_REACTION_ENABLED, y los flags de evolución de agente). Si un flag está desactivado, el sistema se comporta como en la fase anterior. Excepción documentada: los eventos temporales no tienen flag (siempre cableados).
 
 Regla de PRIORIDAD — feature flags en el .env real (fija desde 2026-09-02, obligatoria para toda implementación):
 
@@ -865,22 +865,35 @@ business_message VIP o Atención
       cierre sin pedido). Ya lee el texto, así que no cuesta una llamada más.
   → Director: candado (cognitive/closing_gate.py) sobre el texto coalescido de la
       ráfaga + comprehension + último mensaje saliente + media_unverified →
-      closing_without_reply (campo Director-only en Comprehension). Se evalúa ANTES
-      del guard de repetición (H4). El candado cierra por DOS caminos:
+      closing_without_reply + closing_kind (campos Director-only en Comprehension).
+      Se evalúa ANTES del guard de repetición (H4). El candado cierra por TRES caminos:
         a) la lista cerrada coincide, o
         b) el Analyst dijo `suggested_no_reply` Y todas las puertas deterministas
-           de seguridad pasan (pregunta, dinero, riesgo, emoción, media, intent).
+           de seguridad pasan (pregunta, dinero, riesgo, emoción, media, intent), o
+        c) SOLO EMOJIS (2026-12-05): la ráfaga entera son emojis — sin palabras
+           ni dígitos, solo emojis, sus modificadores y puntuación. Cierra
+           SIEMPRE, en cualquier modo (también en supervisado), aunque la
+           conversación no estuviera cerrada, salvo que la última línea de
+           Diana sea una pregunta (entonces el emoji es su respuesta y sigue
+           el flujo normal). Es regla de producto explícita: no hay texto
+           coherente que generar, y contestar un emoji con texto produce
+           respuestas incoherentes. Puertas de seguridad intactas (media,
+           emoción, riesgo, pregunta, incluido ❓/❔/⁉).
       La lectura del Analyst nunca salta una puerta: solo puede ampliar la
       cobertura cuando el candado ya descartó el riesgo.
   → Decisor (orden: seguridad → zona gris → risk alto → molesta →
       CIERRE SILENCIOSO → send autónomo → approve)
       → action = "silent_close", reason = "cierre_sin_respuesta",
         draft_text = el borrador ya generado (lo usa el modo supervisado)
-  → Modo autónomo (doble puerta L1 + L2 activa para ese VIP):
+  → Modo autónomo (doble puerta L1 + L2 activa para ese VIP) o cierre por
+    SOLO EMOJIS (cualquier modo):
       → BehaviorEngine.mark_read(ctx): marca leído, sin texto, sin typing ni delay
       → turno → TurnStatus.CLOSED_NO_REPLY (terminal)
+      → BehaviorEngine.react(ctx) [FEATURE_SILENT_CLOSE_REACTION_ENABLED]:
+        deja una reacción (❤ por defecto) con la cuenta personal por Telethon.
+        Best-effort: si falla, el cierre ya hecho no se deshace ni se degrada.
       → SIN fila en turn_outcome_log, SIN historial de la dueña, SIN ajuste de confianza
-  → Modo supervisado:
+  → Modo supervisado (despedidas/acuses; el carril de solo emojis NO llega aquí):
       → turno → PENDING_APPROVAL con el borrador + botón "🤐 Cerrar sin responder"
         (el botón solo aparece cuando el candado se activó)
       → SIN fila en turn_outcome_log mientras espera (la escribe la entrega real)
@@ -896,7 +909,34 @@ despedida corta; solo su confirmación a la despedida de Diana se lee en silenci
 saludo (`saludar`) nunca cierra, aunque llegue después del cierre. Si no se conoce el
 timestamp del último saliente, la conversación cuenta como abierta (fail-safe).
 
-Candado — dos caminos, con las mismas puertas de seguridad:
+**Excepción — solo emojis (2026-12-05).** Un turno cuya ráfaga ENTERA son emojis
+(por ejemplo «😘», «🥰», «❤️❤️», «👋») cierra siempre: no espera la precondición
+de la conversación cerrada ni pasa por la lista cerrada. El VIP no recibe texto;
+solo el leído y, si `FEATURE_SILENT_CLOSE_REACTION_ENABLED`, una reacción.
+Motivo: esos mensajes no tienen contenido que generar y el modelo respondía con
+texto incoherente. Las puertas de seguridad siguen mandando: emoción
+molesta/triste/ansiosa/urgente, `risk != bajo`, media sin revisar y pregunta
+(incluidos los emojis ❓ ❔ ⁉) mantienen el flujo normal. Un mensaje que mezcla
+emojis con palabras o dígitos NO es «solo emojis» y sigue las reglas de siempre.
+Un saludo hecho solo con emojis (👋) también entra en este carril: se marca
+leído y se reacciona, no se escribe texto. Excepción: si la última línea de
+Diana era una pregunta, el emoji se lee como su respuesta (👍 a «¿te mando el
+video?») y el turno sigue el flujo normal — perder un sí/no sería peor que
+escribir una respuesta corta.
+
+**Reacción a los mensajes que no se responden (2026-12-05).** Tras un cierre
+silencioso real (autónomo, sandbox, solo emojis, o el cierre manual de la dueña
+desde la cola), el Behavior Engine intenta dejar una reacción con la cuenta
+personal vía Telethon, después del leído y después de que el turno quedó
+cerrado. Es best-effort: si la sesión no está configurada, el mensaje no tiene
+id, Telegram rechaza la reacción o se agota el plazo, el cierre se conserva y
+solo queda el leído. La reacción no es un mensaje: no se escribe historial, no
+se puntúa el turno, no abre la ventana de reacción del VIP y no toca la
+confianza. En supervisado, las despedidas y acuses siguen yendo a la cola de la
+dueña (sin reacción mientras esperan); solo el carril de solo emojis se resuelve
+sin pasar por ella.
+
+Candado — tres caminos, con las mismas puertas de seguridad:
 
 **Camino 1 — lista cerrada (determinista, sin LLM).** Cada mensaje de la ráfaga se compara
 por separado (un mensaje suelto es una ráfaga de uno) **después de quitarle los vocativos**
@@ -929,23 +969,33 @@ acepta **solo si todas las puertas de abajo pasan**. No hay tope de palabras en 
 el tope existe para el camino 1, que no entiende el texto, y aquí el Analyst leyó la ráfaga
 entera.
 
-- **Puertas que rechazan** (cualquiera basta para ir al flujo normal, y valen para los DOS
-  caminos): `?` o `¿` en el mensaje ENTRANTE (una pregunta nunca se cierra, ni siquiera una
-  despedida exacta: "ok?", "¿bye?" → flujo normal); verbo de pedido (manda, envíame, pásame,
-  avísame, dime, cuéntame, puedes, necesito, quiero); promesa o futuro (mañana, luego,
-  después, al rato, más tarde, ahorita — salvo despedida exacta de la lista); dinero (pago,
-  transferencia, depósito, tarjeta, precio, banco, cuenta); emoción
+**Camino 3 — solo emojis (2026-12-05).** Si la ráfaga ENTERA son emojis (sin palabras ni
+dígitos; se admiten modificadores, secuencias ZWJ, banderas y puntuación), el turno cierra
+siempre —salvo que la última línea de Diana sea una pregunta—, sin pedir que la conversación
+ya estuviera cerrada. No hay texto que generar: el VIP recibe leído y, cuando está cableada,
+la reacción. Un emoji acompañado de palabras o dígitos no es «solo emojis» y sigue el flujo
+normal.
+
+- **Puertas que rechazan** (cualquiera basta para ir al flujo normal, y valen para los caminos
+  1 y 2): `?` o `¿` (o los emojis ❓ ❔ ⁉) en el mensaje ENTRANTE (una pregunta nunca se
+  cierra, ni siquiera una despedida exacta: "ok?", "¿bye?" → flujo normal); verbo de pedido
+  (manda, envíame, pásame, avísame, dime, cuéntame, puedes, necesito, quiero); promesa o futuro
+  (mañana, luego, después, al rato, más tarde, ahorita — salvo despedida exacta de la lista);
+  dinero (pago, transferencia, depósito, tarjeta, precio, banco, cuenta); emoción
   molesta/triste/ansiosa/urgente; `risk != bajo`; `media_unverified`; intent que pide algo
   (preguntar_actividad, recordar_evento, solicitar_contenido, consultar_politica,
   confirmar_entrega, pedir_consejo, queja). Y una puerta del ACUSE que también vale para el
   camino 2: si el último mensaje saliente termina en `?`, no se cierra (un "ok" que contesta
   una pregunta no es un cierre). Esa puerta NO aplica a la despedida del camino 1: la
-  despedida gana sobre una pregunta nuestra abierta, porque el VIP se está yendo.
+  despedida gana sobre una pregunta nuestra abierta, porque el VIP se está yendo. El camino 3
+  solo está sujeto a las puertas deterministas de seguridad (media sin revisar, emoción,
+  riesgo y pregunta): un emoji no puede mencionar dinero ni pedir algo por texto.
 - **Solo camino 1:** más de `SILENT_CLOSE_MAX_WORDS` palabras por mensaje.
 
 Invariantes: el silencio deliberado **no es señal negativa** — no emite evento de confianza,
 no deja desacuerdo del borrador sombra, no abre la ventana de reacción del VIP y no entra en
-la tasa de autonomía; el turno silencioso **no escribe historial** (nunca un mensaje fantasma
+la tasa de autonomía; la reacción tampoco es señal (es I/O, no aprendizaje) y su fallo nunca
+reabre ni degrada el turno; el turno silencioso **no escribe historial** (nunca un mensaje fantasma
 en la boca de Diana) y el vigilante V2 lo excluye; si falla el marcado de leído, el turno cae a
 la cola de la dueña (nunca silencio por accidente); en regen de doctrina, falso positivo y
 "Regenerar" un `silent_close` **nunca** se auto-aplica: la dueña decide (el regen del falso
@@ -1034,6 +1084,10 @@ convertir en acción (§2.2/§4.1). El carril fático no sirve de precedente: aq
 Generador porque la plantilla ya existe. Condición para retomarlo: medir en producción (con la
 bandera viva) qué fracción del coste por turno son cierres y, si pesa, mover el corte a la capa
 de aplicación con un `Decision` ya emitido (sin tocar el pipeline cognitivo).
+El carril de solo emojis (2026-12-05) también pasa hoy por Generator/Evaluator antes del Decisor.
+No es un desperdicio absoluto: ese borrador es la red de seguridad del fallo cerrado (leído
+rechazado o VIP congelado), donde el turno se degrada a la cola de la dueña y necesita un texto
+que ella pueda aprobar. Un corte previo al Generador dejaría esa cola con un borrador vacío.
 
 ---
 

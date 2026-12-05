@@ -16,6 +16,7 @@ from diana.cognitive.closing_gate import (
     FAREWELL_PHRASES,
     ClosingVerdict,
     closing_verdict,
+    is_emoji_only,
     normalize,
 )
 
@@ -105,7 +106,7 @@ def test_night_farewell_mixed_with_other_business_stays_normal() -> None:
 
 @pytest.mark.parametrize(
     "text",
-    ["ok", "OK!", "oki", "okay", "va", "vale", "dale", "de una", "listo", "perfecto", "gracias", "mil gracias", "muchas gracias", "graciasss", "jajaja", "jeje", "👍", "❤️", "🙏"],
+    ["ok", "OK!", "oki", "okay", "va", "vale", "dale", "de una", "listo", "perfecto", "gracias", "mil gracias", "muchas gracias", "graciasss", "jajaja", "jeje"],
 )
 def test_exact_ack_closes_the_turn(text: str) -> None:
     verdict = _close(text)
@@ -125,6 +126,99 @@ def test_open_question_check_reads_the_last_line_only() -> None:
     assert verdict.is_closing is False
 
 
+# ---------------------------------------------------------------------------
+# Solo emojis (2026-12-05)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "😘",
+        "🥰",
+        "👍",
+        "❤️",
+        "🙏",
+        "❤️❤️❤️",
+        "😘😘",
+        "🥰 ❤️ 🔥",
+        "👩‍❤️‍👨",
+        "😘!",
+        "😊.",
+        "👋🏽",
+        "1️⃣",
+    ],
+)
+def test_emoji_only_always_closes(text: str) -> None:
+    """Solo emojis: no se contesta con texto, aunque el chat esté abierto."""
+    verdict = closing_verdict(text)  # outbound_closed=False a propósito
+    assert verdict.is_closing is True
+    assert verdict.kind == "emoji"
+    assert verdict.reason == "emoji_only"
+
+
+def test_emoji_only_does_not_need_the_conversation_to_be_closed() -> None:
+    assert closing_verdict("😍").is_closing is True
+    assert closing_verdict("😍", outbound_closed=False).is_closing is True
+
+
+def test_emoji_answering_dianas_question_keeps_the_normal_flow() -> None:
+    """Un 👍 a "¿te mando el video?" es una respuesta, no un emoji suelto.
+
+    Perder un sí/no sería peor que escribir una respuesta corta; la puerta es
+    la misma que ya protege a los acuses de texto.
+    """
+    verdict = closing_verdict(
+        "👍", last_outbound_text="¿Te mando el video, amor?"
+    )
+    assert verdict.is_closing is False
+    assert verdict.reason == "open_question"
+
+
+def test_emoji_only_survives_a_burst() -> None:
+    assert closing_verdict("😘\n🥰").is_closing is True
+    numbered = (
+        "(el VIP envió 2 mensajes seguidos)\n[1/2] 😘\n[2/2] 🥰"
+    )
+    assert closing_verdict(numbered).is_closing is True
+
+
+def test_emoji_with_words_is_not_emoji_only() -> None:
+    """Un emoji acompañado de palabras no es "solo emojis"."""
+    assert is_emoji_only("🥰 gracias") is False
+    assert is_emoji_only("hola 😘") is False
+    assert is_emoji_only("1") is False  # un dígito suelto no es emoji
+    assert is_emoji_only("123") is False
+    assert is_emoji_only("1️⃣") is True  # el keycap sí es emoji
+    assert is_emoji_only("") is False
+    assert is_emoji_only("   ") is False
+
+
+def test_emoji_only_flag_off_restores_the_previous_behavior() -> None:
+    """Kill-switch: sin la regla nueva, un emoji desconocido vuelve al flujo."""
+    assert (
+        closing_verdict("🥰", emoji_only_enabled=False).is_closing is False
+    )
+    # Los emojis de la lista cerrada siguen cerrando como acuse, como antes.
+    old = closing_verdict(
+        "👍", outbound_closed=True, emoji_only_enabled=False
+    )
+    assert old.is_closing is True and old.kind == "ack"
+
+
+@pytest.mark.parametrize("emoji", ["❓", "❔", "⁉"])
+def test_question_emoji_never_closes(emoji: str) -> None:
+    verdict = closing_verdict(emoji)
+    assert verdict.is_closing is False
+    assert verdict.reason == "question"
+
+
+def test_emoji_only_still_respects_safety_doors() -> None:
+    assert closing_verdict("😡", emotion="molesta").is_closing is False
+    assert closing_verdict("😡", risk="alto").is_closing is False
+    assert closing_verdict("😡", media_unverified=True).is_closing is False
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -139,7 +233,6 @@ def test_open_question_check_reads_the_last_line_only() -> None:
         "sí",
         "si",
         "no",
-        "🥰",
     ],
 )
 def test_everything_else_keeps_the_normal_flow(text: str) -> None:

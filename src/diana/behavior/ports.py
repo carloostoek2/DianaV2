@@ -77,6 +77,19 @@ class TelegramActuatorPort(Protocol):
 
 
 @runtime_checkable
+class TelegramReactionPort(Protocol):
+    """Leaves a reaction on an inbound message (Diana's personal account).
+
+    The reaction is the visible half of "I saw it, I am not writing": the
+    BehaviorEngine applies it after a silent close, never decides it. The port
+    takes no text and no business connection id — it works on the personal
+    account, not on the Bot API business surface.
+    """
+
+    async def react(self, chat_id: int, message_id: int) -> None: ...
+
+
+@runtime_checkable
 class Clock(Protocol):
     def now(self) -> datetime: ...
 
@@ -115,6 +128,7 @@ __all__ = [
     "DeliveryResult",
     "ProgressKind",
     "TelegramActuatorPort",
+    "TelegramReactionPort",
     "TransientSendError",
     "TurnStatusReader",
 ]

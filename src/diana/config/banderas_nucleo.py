@@ -186,6 +186,20 @@ CATALOGO: tuple[BanderaNucleo, ...] = (
         que_se_pierde="Diana vuelve a contestar cada despedida y cada acuse.",
     ),
     BanderaNucleo(
+        campo="feature_emoji_only_silent_close_enabled",
+        que_se_pierde=(
+            "Diana vuelve a contestar con texto los mensajes que solo traen "
+            "emojis, aunque no haya nada que decir."
+        ),
+    ),
+    BanderaNucleo(
+        campo="feature_silent_close_reaction_enabled",
+        que_se_pierde=(
+            "Cuando Diana no escribe, el VIP solo ve el mensaje marcado como "
+            "leido: desaparece la reaccion (el corazon)."
+        ),
+    ),
+    BanderaNucleo(
         campo="feature_business_hours_enabled",
         que_se_pierde=(
             "El horario de atencion deja de respetarse: Diana vuelve a "

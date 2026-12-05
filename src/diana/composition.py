@@ -659,6 +659,36 @@ def build_app(
     runtime_timers_store = SqlRuntimeTimerStore(sf)
     bc_store = SqlBusinessConnectionStore(sf)
     feature_advanced_behavior = settings.feature_advanced_behavior
+    # Silent-close reaction (2026-12-05): the visible half of "I saw it, I am
+    # not writing". Optional — without the flag or Telethon credentials the
+    # engine simply marks read, byte-identical to the pre-feature behavior.
+    reaction_sender = None
+    if (
+        settings.feature_silent_close_reaction_enabled
+        and settings.feature_silent_close_enabled
+    ):
+        _reaction_api_id = settings.telethon_api_id
+        _reaction_api_hash = settings.telethon_api_hash.get_secret_value().strip()
+        _reaction_session = (settings.telethon_session_path or "").strip()
+        if _reaction_api_id and _reaction_api_hash and _reaction_session:
+            from diana.infrastructure.telethon.reaction_sender import (
+                TelethonReactionSender,
+            )
+
+            reaction_sender = TelethonReactionSender(
+                api_id=int(_reaction_api_id),
+                api_hash=_reaction_api_hash,
+                session_path=_reaction_session,
+                emoji=settings.silent_close_reaction_emoji,
+            )
+            logger.info(
+                "silent_close_reaction_enabled",
+                extra={"session_path": _reaction_session},
+            )
+        else:
+            logger.info(
+                "silent_close_reaction_disabled_missing_telethon_config"
+            )
     behavior = BehaviorEngine(
         actuator,
         deliveries,
@@ -670,6 +700,7 @@ def build_app(
         feature_advanced_behavior=feature_advanced_behavior,
         quirk_probability=0.20 if feature_advanced_behavior else 0.0,
         runtime_timer_store=runtime_timers_store,
+        reaction_sender=reaction_sender,
     )
 
     if llm is not None:
@@ -1223,6 +1254,10 @@ def build_app(
         # AGENTS §4.26: deterministic closing gate (farewell / bare ack).
         feature_silent_close_enabled=feature_silent_close_enabled,
         silent_close_max_words=settings.silent_close_max_words,
+        # 2026-12-05: a burst of only emojis always closes (no coherent text).
+        feature_emoji_only_silent_close_enabled=(
+            settings.feature_emoji_only_silent_close_enabled
+        ),
     )
 
     learning = LearningService(traces)

@@ -232,6 +232,16 @@ class Settings(BaseSettings):
     feature_silent_close_enabled: bool = False
     # Techo de palabras del candado: un texto mas largo va al flujo normal.
     silent_close_max_words: Annotated[int, Field(ge=1, le=30)] = 8
+    # Emoji-only (2026-12-05): si el turno es SOLO emojis, Diana no escribe —
+    # marca leido (y reacciona cuando la reaccion esta cableada), en cualquier
+    # modo. Regla de producto explicita: no hay texto coherente que generar.
+    # OFF = vuelve a contestar los emojis con texto.
+    feature_emoji_only_silent_close_enabled: bool = False
+    # Reaccion de Diana en los mensajes que no responde (2026-12-05): usa la
+    # cuenta personal por Telethon. OFF = queda solo el "leido".
+    feature_silent_close_reaction_enabled: bool = False
+    # Emoji de esa reaccion. No es bandera: es configuracion del gesto.
+    silent_close_reaction_emoji: Annotated[str, Field(min_length=1, max_length=8)] = "❤"
 
     # Evo-Agente Fase 3 (motor de mood, shadow) — env-driven, default off.
     feature_mood_engine: bool = False

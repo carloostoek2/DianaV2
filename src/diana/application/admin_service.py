@@ -2123,11 +2123,51 @@ class AdminService:
             # The closing draft may be the regen of a doctrine rule: release
             # the hold (close awaiting_send/open + unfreeze, keep live policy).
             await self._release_doctrine_hold_on_escalate(turn_id)
+            # Visible half of the silence (2026-12-05): the owner chose not to
+            # answer, so the VIP gets the same reaction as an automatic silent
+            # close. Best-effort — it never changes the close.
+            await self._maybe_react_to_closed_turn(approval)
         logger.info(
             "close_without_reply",
             extra={"turn_id": str(turn_id), "chat_id": chat_id},
         )
         return True
+
+    async def _maybe_react_to_closed_turn(
+        self, approval: ApprovalRecord
+    ) -> None:
+        """Leave Diana's reaction on a turn the owner closed without replying.
+
+        2026-12-05: every ``closed_no_reply`` outcome should look like "I saw
+        it" rather than a bare read receipt — the automatic silent close and
+        this manual one included. Best-effort by contract: no sender wired,
+        no trigger message id, or a Telegram refusal all leave the close
+        exactly as it was.
+        """
+        react = getattr(self._behavior, "react", None)
+        if not callable(react):
+            return
+        # Same freeze rule as the automatic close: a frozen VIP gets no visible
+        # interaction. A gray-zone freeze was already released above, so this
+        # only skips a real owner freeze.
+        if await self._is_vip_frozen(approval.vip_id):
+            return
+        ctx = DeliveryContext(
+            chat_id=approval.chat_id,
+            business_connection_id=approval.business_connection_id,
+            telegram_message_id=approval.trigger_message_id,
+            mode=self._delivery_mode,
+        )
+        try:
+            await react(ctx)
+        except Exception:
+            logger.exception(
+                "close_without_reply_reaction_failed",
+                extra={
+                    "turn_id": str(approval.turn_id),
+                    "chat_id": approval.chat_id,
+                },
+            )
 
     async def _resolve_and_deliver(
         self,

@@ -1356,3 +1356,111 @@ async def test_mark_read_is_bounded_by_its_timeout() -> None:
     )
 
     assert await engine.mark_read(ctx) is False
+
+
+# ── 2026-12-05: reacción al mensaje que no se responde ────────────────────
+
+
+class _RecordingReaction:
+    def __init__(self) -> None:
+        self.calls: list[tuple[int, int]] = []
+
+    async def react(self, chat_id: int, message_id: int) -> None:
+        self.calls.append((chat_id, message_id))
+
+
+def _reaction_engine(sender: object | None, *, timeout: float = 3.0) -> BehaviorEngine:
+    return BehaviorEngine(
+        FakeTelegramActuator(),
+        InMemoryPendingDeliveryStore(),
+        clock=ImmediateClock(),
+        delay_policy=FixedDelayPolicy(),
+        turn_status=AlwaysLiveTurnStatusReader(),
+        reaction_sender=sender,  # type: ignore[arg-type]
+        reaction_timeout_seconds=timeout,
+    )
+
+
+@pytest.mark.asyncio
+async def test_react_leaves_the_reaction_without_sending_text() -> None:
+    sender = _RecordingReaction()
+    engine = _reaction_engine(sender)
+    ctx = DeliveryContext(
+        chat_id=7, business_connection_id="bc-1", telegram_message_id=99
+    )
+
+    assert await engine.react(ctx) is True
+    assert sender.calls == [(7, 99)]
+    assert engine._actuator.send_count() == 0  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+async def test_react_is_a_noop_without_a_sender() -> None:
+    engine = _reaction_engine(None)
+    ctx = DeliveryContext(
+        chat_id=7, business_connection_id="bc-1", telegram_message_id=99
+    )
+    assert await engine.react(ctx) is False
+
+
+@pytest.mark.asyncio
+async def test_react_needs_a_message_id() -> None:
+    sender = _RecordingReaction()
+    engine = _reaction_engine(sender)
+    ctx = DeliveryContext(chat_id=7, business_connection_id="bc-1")
+    assert await engine.react(ctx) is False
+    assert sender.calls == []
+
+
+@pytest.mark.asyncio
+async def test_react_fails_closed_when_frozen() -> None:
+    sender = _RecordingReaction()
+    engine = _reaction_engine(sender)
+    ctx = DeliveryContext(
+        chat_id=7,
+        business_connection_id="bc-1",
+        telegram_message_id=99,
+        is_frozen=True,
+    )
+    assert await engine.react(ctx) is False
+    assert sender.calls == []
+
+
+@pytest.mark.asyncio
+async def test_react_is_record_only_in_fake_delivery() -> None:
+    sender = _RecordingReaction()
+    engine = _reaction_engine(sender)
+    ctx = DeliveryContext(
+        chat_id=7,
+        business_connection_id="bc-1",
+        telegram_message_id=99,
+        mode="fake_delivery",
+    )
+    assert await engine.react(ctx) is True
+    assert sender.calls == []
+
+
+@pytest.mark.asyncio
+async def test_react_never_raises_when_telegram_fails() -> None:
+    class _BrokenReaction:
+        async def react(self, chat_id: int, message_id: int) -> None:
+            raise RuntimeError("telegram down")
+
+    engine = _reaction_engine(_BrokenReaction())
+    ctx = DeliveryContext(
+        chat_id=7, business_connection_id="bc-1", telegram_message_id=99
+    )
+    assert await engine.react(ctx) is False
+
+
+@pytest.mark.asyncio
+async def test_react_is_bounded_by_its_timeout() -> None:
+    class _HangingReaction:
+        async def react(self, chat_id: int, message_id: int) -> None:
+            await asyncio.sleep(3600)
+
+    engine = _reaction_engine(_HangingReaction(), timeout=0.01)
+    ctx = DeliveryContext(
+        chat_id=7, business_connection_id="bc-1", telegram_message_id=99
+    )
+    assert await engine.react(ctx) is False

@@ -36,6 +36,7 @@ from diana.behavior.ports import (
     DeliveryResult,
     ProgressKind,
     TelegramActuatorPort,
+    TelegramReactionPort,
     TransientSendError,
     TurnStatusReader,
 )
@@ -62,6 +63,11 @@ _TYPING_REFRESH_SECONDS = 4.0
 # Telegram read against a local actuator. Not imported from application on
 # purpose — Behavior Engine must not depend on the application layer (§2.2).
 _DEFAULT_READ_TIMEOUT_SECONDS = 2.0
+# Ceiling for the optional reaction that accompanies a silent close
+# (2026-12-05). The reaction goes through the personal Telethon session, which
+# opens a fresh connection per call; it is best-effort and never decides or
+# blocks the close. Still bounded because the orchestrator holds the chat lock.
+_DEFAULT_REACTION_TIMEOUT_SECONDS = 3.0
 
 
 class BehaviorEngine:
@@ -84,6 +90,8 @@ class BehaviorEngine:
         rng: random.Random | None = None,
         runtime_timer_store: RuntimeTimerStore | None = None,
         read_timeout_seconds: float = _DEFAULT_READ_TIMEOUT_SECONDS,
+        reaction_sender: TelegramReactionPort | None = None,
+        reaction_timeout_seconds: float = _DEFAULT_REACTION_TIMEOUT_SECONDS,
     ) -> None:
         self._actuator = actuator
         self._deliveries = deliveries
@@ -99,6 +107,8 @@ class BehaviorEngine:
         self._quirk_force = quirk_force
         self._rng = rng if rng is not None else random.Random()
         self._read_timeout_seconds = max(0.1, float(read_timeout_seconds))
+        self._reaction_sender = reaction_sender
+        self._reaction_timeout_seconds = max(0.1, float(reaction_timeout_seconds))
 
     async def mark_read(self, ctx: DeliveryContext) -> bool:
         """Mark the inbound message as read; never sends text (AGENTS §4.26).
@@ -146,6 +156,46 @@ class BehaviorEngine:
         except Exception:
             logger.exception(
                 "mark_read_failed", extra={"chat_id": ctx.chat_id}
+            )
+            return False
+
+    async def react(self, ctx: DeliveryContext) -> bool:
+        """Leave Diana's reaction on the inbound message; never sends text.
+
+        The visible half of a silent close (2026-12-05): the VIP sees a
+        reaction instead of a bare read receipt. Best-effort by contract — the
+        caller already closed the turn and must not undo that if Telegram
+        refuses. Returns False when no sender is wired, the context is frozen,
+        there is no message id, or the channel failed.
+        """
+        if ctx.is_frozen:
+            return False
+        if ctx.mode == "fake_delivery":
+            logger.info(
+                "reaction_fake_delivery", extra={"chat_id": ctx.chat_id}
+            )
+            return True
+        message_id = ctx.telegram_message_id
+        if self._reaction_sender is None or message_id is None:
+            return False
+        try:
+            await asyncio.wait_for(
+                self._reaction_sender.react(ctx.chat_id, int(message_id)),
+                timeout=self._reaction_timeout_seconds,
+            )
+            return True
+        except TimeoutError:
+            logger.warning(
+                "reaction_timeout",
+                extra={
+                    "chat_id": ctx.chat_id,
+                    "timeout_s": self._reaction_timeout_seconds,
+                },
+            )
+            return False
+        except Exception:
+            logger.exception(
+                "reaction_failed", extra={"chat_id": ctx.chat_id}
             )
             return False
 

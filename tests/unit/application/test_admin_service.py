@@ -202,6 +202,7 @@ def _admin_graph(
     trust_budget: object | None = None,
     autonomy_readiness: object | None = None,
     feature_escalation_fp_draft_enabled: bool = False,
+    reaction_sender: object | None = None,
 ) -> dict:
     from diana.application.memory import InMemoryVipStore
 
@@ -220,6 +221,7 @@ def _admin_graph(
         delay_policy=FixedDelayPolicy(),
         turn_status=AlwaysLiveTurnStatusReader(),
         feature_advanced_behavior=feature_advanced_behavior,
+        reaction_sender=reaction_sender,  # type: ignore[arg-type]
     )
     from diana.application.approval_ui import ApprovalDraftVoider
 
@@ -2473,6 +2475,34 @@ async def test_close_without_reply_cancels_approval_and_closes_turn() -> None:
     # Nada sale al VIP y nada se escribe en su nombre.
     assert g["actuator"].send_count() == 0
     assert g["notifier"].infos == []
+
+
+class _RecordingReaction:
+    def __init__(self) -> None:
+        self.calls: list[tuple[int, int]] = []
+
+    async def react(self, chat_id: int, message_id: int) -> None:
+        self.calls.append((chat_id, message_id))
+
+
+@pytest.mark.asyncio
+async def test_close_without_reply_leaves_a_reaction() -> None:
+    """2026-12-05: el cierre manual de la dueña también reacciona al mensaje."""
+    sender = _RecordingReaction()
+    g = _admin_graph(reaction_sender=sender)
+    turn = await g["coordinator"].begin_turn(chat_id=42, trigger_message_id=7)
+    await g["admin"].send_draft_for_approval(
+        _incoming(turn.id),
+        _decision(draft="que descanses", reason="cierre_sin_respuesta"),
+        turn.id,
+    )
+    await g["coordinator"].transition(turn.id, "pending_approval")
+
+    closed = await g["admin"].handle_close_without_reply(turn.id, actor_id=OWNER_ID)
+
+    assert closed is True
+    assert sender.calls == [(42, 7)]
+    assert g["actuator"].send_count() == 0
 
 
 @pytest.mark.asyncio

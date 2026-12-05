@@ -269,6 +269,11 @@ class CognitiveDirector:
         # the comprehension keeps ``closing_without_reply=False`` (byte-identical).
         feature_silent_close_enabled: bool = False,
         silent_close_max_words: int = DEFAULT_MAX_WORDS,
+        # FEATURE_EMOJI_ONLY_SILENT_CLOSE_ENABLED (2026-12-05): an emoji-only
+        # burst closes even when the conversation was not closed before. It is
+        # an explicit product rule, not a discretionary silence. Injected bool;
+        # False keeps the gate's pre-feature behavior byte-identical.
+        feature_emoji_only_silent_close_enabled: bool = False,
     ) -> None:
         self._analyst = analyst
         self._planner = planner
@@ -283,6 +288,9 @@ class CognitiveDirector:
         self._persona_catalog_provider = persona_catalog_provider
         self._feature_silent_close_enabled = bool(feature_silent_close_enabled)
         self._silent_close_max_words = int(silent_close_max_words)
+        self._feature_emoji_only_silent_close_enabled = bool(
+            feature_emoji_only_silent_close_enabled
+        )
         self._history = history
         self._analyst_history_limit = analyst_history_limit
         self._status = status_sink or NoOpTurnStatusSink()
@@ -807,6 +815,7 @@ class CognitiveDirector:
                 evaluation=base.evaluation,
                 draft_text=draft,
                 mode_restriction_applied=base.mode_restriction_applied,
+                closing_kind=base.closing_kind,
             )
             # Generated greeting: an ``approve`` goes out through the phatic
             # lane (same Atención / frozen / paused / media gates as before;
@@ -1089,18 +1098,28 @@ class CognitiveDirector:
         signals: the closed list and the Analyst's own ``suggested_no_reply``
         (a suggestion the gate only accepts when every safety door passes).
 
-        What persists is the FACT (``comprehension.closing_without_reply``,
-        read by ``/traza`` and by the shadow re-decision); the gate's own
-        verdict (``is_closing``/``reason``/``kind``, e.g. ``too_long`` or
-        ``open_question``) only lives in the in-memory trace and the log line,
+        What persists is the FACT (``comprehension.closing_without_reply`` and
+        ``closing_kind``, read by ``/traza`` and by the shadow re-decision); the
+        gate's own verdict (``is_closing``/``reason``/``kind``, e.g. ``too_long``
+        or ``open_question``) only lives in the in-memory trace and the log line,
         because ``SqlTraceStore`` has no column for extra trace keys and drops
         them. Adding one would need a migration; the product value does not
         justify it today.
+
+        ``closing_kind == "emoji"`` is the explicit rule (2026-12-05): an
+        emoji-only burst closes in every mode. Other kinds keep the L1+L2
+        double door in the application layer.
         """
         if not self._feature_silent_close_enabled:
-            if comprehension.closing_without_reply:
+            if (
+                comprehension.closing_without_reply
+                or comprehension.closing_kind is not None
+            ):
                 return comprehension.model_copy(
-                    update={"closing_without_reply": False}
+                    update={
+                        "closing_without_reply": False,
+                        "closing_kind": None,
+                    }
                 )
             return comprehension
         verdict = closing_verdict(
@@ -1116,6 +1135,7 @@ class CognitiveDirector:
                 outbound_is_closing(last_outbound_text)
                 and self._outbound_is_recent(last_outbound_ts)
             ),
+            emoji_only_enabled=self._feature_emoji_only_silent_close_enabled,
         )
         await self._store(
             turn.turn_id,
@@ -1132,13 +1152,21 @@ class CognitiveDirector:
                 {
                     "farewell": "despedida",
                     "ack": "acuse",
+                    "emoji": "solo emojis",
                 }.get(str(verdict.kind), "lectura del modelo"),
                 verdict.reason,
             )
-        if bool(verdict.is_closing) == comprehension.closing_without_reply:
+        new_kind = verdict.kind if verdict.is_closing else None
+        if (
+            bool(verdict.is_closing) == comprehension.closing_without_reply
+            and new_kind == comprehension.closing_kind
+        ):
             return comprehension
         return comprehension.model_copy(
-            update={"closing_without_reply": bool(verdict.is_closing)}
+            update={
+                "closing_without_reply": bool(verdict.is_closing),
+                "closing_kind": new_kind,
+            }
         )
 
     async def _store_operacion_match(

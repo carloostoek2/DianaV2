@@ -3521,8 +3521,12 @@ class TurnOrchestrator:
 
         - sandbox test window or autonomous fan-out for THIS VIP (L1 + L2):
           read + ``CLOSED_NO_REPLY``.
-        - supervised: the owner keeps the decision — the draft reaches her queue
-          with the closing option (the reason rides on the decision).
+        - emoji-only turn (``closing_kind == "emoji"``): same, in ANY mode.
+          Explicit product rule (2026-12-05) — there is no coherent text to
+          write, so the bot only marks read and (when wired) reacts.
+        - supervised anything else: the owner keeps the decision — the draft
+          reaches her queue with the closing option (the reason rides on the
+          decision).
         - read refused / engine not wired: fail-closed to the owner queue.
 
         Never calls ``deliver``.
@@ -3534,7 +3538,9 @@ class TurnOrchestrator:
         )
         if not (
             self._behavior is not None
-            and await self._silent_close_allowed(sandbox, incoming.vip_id)
+            and await self._silent_close_allowed(
+                sandbox, incoming.vip_id, decision.closing_kind
+            )
         ):
             await self._demote_silent_close_to_owner(
                 turn_id=turn_id, turn_ctx=turn_ctx, decision=decision
@@ -3572,28 +3578,71 @@ class TurnOrchestrator:
             )
             return
         await self._coordinator.transition(turn_id, TurnStatus.CLOSED_NO_REPLY)
+        # Visible half of the silence (2026-12-05): a reaction instead of a
+        # bare read receipt. Best-effort — a refused reaction never reopens or
+        # demotes a turn that was already closed.
+        await self._maybe_react_to_silent_close(ctx)
         logger.info(
             "silent_close_done",
             extra={
                 "turn_id": str(turn_id),
                 "chat_id": incoming.chat_id,
                 "sandbox": sandbox,
+                "closing_kind": decision.closing_kind,
             },
         )
 
+    async def _maybe_react_to_silent_close(
+        self, ctx: DeliveryContext
+    ) -> bool:
+        """Apply the configured reaction to a turn Diana left unanswered.
+
+        Never raises and never changes the outcome: the turn is already
+        ``CLOSED_NO_REPLY``. Undefined/absent ``react`` (older behavior
+        doubles) is a no-op, exactly like the pre-feature path.
+        """
+        react = getattr(self._behavior, "react", None)
+        if not callable(react):
+            return False
+        try:
+            ok = bool(await react(ctx))
+        except Exception:
+            logger.exception(
+                "silent_close_reaction_failed",
+                extra={"chat_id": ctx.chat_id},
+            )
+            return False
+        if not ok:
+            logger.info(
+                "silent_close_reaction_not_sent",
+                extra={"chat_id": ctx.chat_id},
+            )
+        return ok
+
     async def _silent_close_allowed(
-        self, sandbox: bool, vip_id: UUID | None
+        self,
+        sandbox: bool,
+        vip_id: UUID | None,
+        closing_kind: str | None = None,
     ) -> bool:
         """Both doors open for THIS turn: sandbox test window or L1 + L2.
 
         Mirrors the autonomous send gate (AGENTS §4.19): the master switch
         alone never closes a VIP; the per-VIP activation is the second door.
 
+        Exception (2026-12-05): an emoji-only turn closes even in supervised
+        mode. It is an explicit product rule, not a discretionary silence:
+        there is no coherent text to generate, and the VIP gets a read receipt
+        (plus a reaction when wired). The double door still governs every
+        ambiguous closing (farewells, acknowledgements, the Analyst signal).
+
         The sandbox door also needs ``FEATURE_SANDBOX_AUTO_SEND``: with that
         flag off the test window keeps asking the owner for approval
         (AGENTS §4.20, byte-identical to the pre-flag behavior), so it must not
         close a turn on its own either.
         """
+        if closing_kind == "emoji":
+            return True
         if sandbox:
             return self._feature_sandbox_auto_send
         if self._autonomous_mode is None:

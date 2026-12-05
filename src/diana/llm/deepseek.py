@@ -22,7 +22,7 @@ _FENCE_RE = re.compile(
 )
 # Internal/Director-only fields never shown to the model (schema stays stable).
 _INTERNAL_SCHEMA_FIELDS = frozenset(
-    {"raw_llm_output", "needs_operacion", "closing_without_reply"}
+    {"raw_llm_output", "needs_operacion", "closing_without_reply", "closing_kind"}
 )
 _METADATA_HOSTS = frozenset(
     {
