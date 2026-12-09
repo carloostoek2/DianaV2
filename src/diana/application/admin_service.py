@@ -218,6 +218,10 @@ class AdminService:
         # as a false positive continues the supervised flow with a draft DM.
         # OFF ⇒ byte-identical pre-flag behavior (mark only).
         feature_escalation_fp_draft_enabled: bool = False,
+        # AGENTS §4.26 (2026-12-09): every draft offers "🤐 Cerrar sin
+        # responder" while the supervised close lane is enabled. OFF hides the
+        # button and refuses the action (kill-switch).
+        feature_silent_close_enabled: bool = False,
     ) -> None:
         self._notifier = notifier
         self._approvals = approvals
@@ -253,6 +257,7 @@ class AdminService:
         self._feature_escalation_fp_draft_enabled = bool(
             feature_escalation_fp_draft_enabled
         )
+        self._feature_silent_close_enabled = bool(feature_silent_close_enabled)
         # In-flight false-positive resumes, keyed by turn: aiogram runs each
         # callback update as its own task, so a double tap would otherwise run
         # two pipelines for the same turn (the loser's status transitions land
@@ -281,6 +286,17 @@ class AdminService:
     @property
     def quality_feedback_enabled(self) -> bool:
         return self._feature_quality_feedback_enabled
+
+    @property
+    def close_without_reply_enabled(self) -> bool:
+        """True when owner drafts offer "🤐 Cerrar sin responder" (§4.26).
+
+        Since 2026-12-09 the option is offered on EVERY draft: the owner may
+        decide that any turn no longer needs an answer. It stays under
+        ``FEATURE_SILENT_CLOSE_ENABLED`` so the flag off still renders the
+        classic keyboard and refuses the action.
+        """
+        return self._feature_silent_close_enabled
 
     def set_post_turn_hook(
         self,
@@ -414,10 +430,9 @@ class AdminService:
                     and turn.vip_id is not None
                 ),
                 photo_file_id=turn.photo_file_id,
-                # §4.26: solo el cierre supervisado ofrece "Cerrar sin responder".
-                show_close_without_reply=offers_closing_without_reply(
-                    decision.reason
-                ),
+                # §4.26 (2026-12-09): la dueña puede cerrar CUALQUIER borrador
+                # sin responder (solo reacción) cuando el carril está vivo.
+                show_close_without_reply=self.close_without_reply_enabled,
             )
         )
         if owner_mid is not None:
@@ -2042,13 +2057,21 @@ class AdminService:
         *,
         actor_id: int | None = None,
     ) -> bool:
-        """Owner taps "🤐 Cerrar sin responder" on a supervised closing turn.
+        """Owner taps "🤐 Cerrar sin responder" on a waiting draft.
 
         Cancels the waiting approval and closes the turn as ``closed_no_reply``
         (AGENTS §4.26). Deliberately writes nothing else: no owner history, no
         ``owner_outcome``, no post-turn hook, no memory extraction and no trust
         event — the silence is not a Diana message, so it must not score the
         draft, re-open the VIP reaction window or feed the autonomy rate.
+
+        Since 2026-12-09 the option is offered on EVERY draft, not only on the
+        ones the closing gate produced: the owner may decide that any turn no
+        longer needs an answer. A normal draft already has its ``turn_outcome_log``
+        row (written when the draft was created); that row's C3 signal is
+        neutralized as ``silence`` so the next VIP message is not classified as
+        its reaction (``silence`` never moves the trust budget). The turn still
+        teaches nothing: ``owner_outcome`` stays NULL.
 
         Closing IS a discard, so it also releases a gray-zone hold: the regen
         of a doctrine rule produces exactly this draft (``awaiting_send`` with
@@ -2065,6 +2088,12 @@ class AdminService:
         or already terminal turn), which the caller reports honestly.
         """
         self._assert_owner(actor_id)
+        if not self.close_without_reply_enabled:
+            logger.info(
+                "close_without_reply_feature_off",
+                extra={"turn_id": str(turn_id)},
+            )
+            return False
         turn = await self._turns.get(turn_id)
         if turn is None:
             logger.info(
@@ -2106,18 +2135,6 @@ class AdminService:
                     },
                 )
                 return False
-            # Defense in depth: the button is only drawn on closing drafts, so a
-            # callback that reaches a draft with another reason is stale or
-            # misused — never close a normal turn on it.
-            if not offers_closing_without_reply(approval.cognitive_summary):
-                logger.info(
-                    "close_without_reply_not_a_closing_draft",
-                    extra={
-                        "turn_id": str(turn_id),
-                        "reason": approval.cognitive_summary,
-                    },
-                )
-                return False
             await self._approvals.mark_status(turn_id, "cancelled")
             await self._coordinator.transition(turn_id, TurnStatus.CLOSED_NO_REPLY)
             # The closing draft may be the regen of a doctrine rule: release
@@ -2127,11 +2144,39 @@ class AdminService:
             # answer, so the VIP gets the same reaction as an automatic silent
             # close. Best-effort — it never changes the close.
             await self._maybe_react_to_closed_turn(approval)
+            # A normal draft already wrote its shadow outcome row when it was
+            # created: neutralize its pending C3 signal so the VIP's next
+            # message is not scored as a reaction to one that never went out.
+            await self._discard_pending_outcome_signal(turn_id)
         logger.info(
             "close_without_reply",
             extra={"turn_id": str(turn_id), "chat_id": chat_id},
         )
         return True
+
+    async def _discard_pending_outcome_signal(self, turn_id: UUID) -> None:
+        """Neutralize the C3 reaction signal of a turn closed without replying.
+
+        A normal draft writes its ``turn_outcome_log`` row when it is created,
+        so closing it leaves a pending signal behind. Left alone, the next VIP
+        message would be classified as the reaction to a message that never
+        went out and could move the trust budget. ``silence`` is the honest
+        classification and is a no-op for trust; without the Fila 4 service
+        (flag off) there is no row and this is a no-op. Best-effort by
+        contract: a failure here never changes the close.
+        """
+        if self._outcome is None:
+            return
+        discard = getattr(self._outcome, "discard_pending_signal", None)
+        if not callable(discard):
+            return
+        try:
+            await discard(turn_id)
+        except Exception:
+            logger.exception(
+                "close_without_reply_signal_neutralize_failed",
+                extra={"turn_id": str(turn_id)},
+            )
 
     async def _maybe_react_to_closed_turn(
         self, approval: ApprovalRecord

@@ -237,6 +237,12 @@ class Settings(BaseSettings):
     # modo. Regla de producto explicita: no hay texto coherente que generar.
     # OFF = vuelve a contestar los emojis con texto.
     feature_emoji_only_silent_close_enabled: bool = False
+    # Sticker-only (2026-12-09): si la rafaga es SOLO stickers (o stickers y
+    # emojis, sin palabras), Diana no escribe — marca leido y reacciona, en
+    # cualquier modo. Un sticker no trae caption y el modelo no puede ver lo
+    # que muestra: contestarlo produce una respuesta a ciegas. OFF = vuelve a
+    # contestarlos con texto.
+    feature_sticker_only_silent_close_enabled: bool = False
     # Reaccion de Diana en los mensajes que no responde (2026-12-05): usa la
     # cuenta personal por Telethon. OFF = queda solo el "leido".
     feature_silent_close_reaction_enabled: bool = False

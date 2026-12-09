@@ -451,6 +451,19 @@ class OutcomeLogService:
             )
             return None
 
+    async def discard_pending_signal(self, turn_id: UUID) -> TurnOutcomeLogRecord | None:
+        """Neutralize the C3 signal of a turn the owner closed without replying.
+
+        AGENTS §4.26 (2026-12-09): every draft may be closed by the owner. A
+        normal draft already wrote its row when it was created; if that row is
+        left pending, the next VIP message is classified as the reaction to a
+        message that never went out. ``silence`` is the honest classification
+        (the VIP had nothing to react to) and it is a no-op for trust, so the
+        turn still teaches nothing. No row (closing drafts, sandbox, flag off)
+        → no-op.
+        """
+        return await self.record_reaction(turn_id, vip_signal="silence")
+
     # ------------------------------------------------------------------
     # internals
     # ------------------------------------------------------------------

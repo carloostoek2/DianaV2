@@ -74,7 +74,7 @@ Principios rectores (no negociables):
 6. Toda decisión es reconstruible a partir de objetos persistidos.
 7. El Turn Coordinator garantiza la serialización por chat (REQ-NFR-02).
 
-Regla de oro: Todos los nuevos comportamientos de Fase 3+ están envueltos en feature flags (FEATURE_AUTONOMOUS_MODE, FEATURE_RECONTACT_ENABLED, FEATURE_PROMO_ENABLED, FEATURE_CALIBRATION_ENABLED, FEATURE_ADVANCED_BEHAVIOR, FEATURE_GENERAL_MODE_ENABLED, FEATURE_LINK_ENABLED, FEATURE_QUALITY_FEEDBACK_ENABLED, FEATURE_SANDBOX_AUTO_SEND, FEATURE_GRAY_ZONE_PROPOSAL_ENABLED, FEATURE_AUTONOMY_READINESS_ENABLED con sus derivados FEATURE_AUTONOMY_COINCIDENCE_ENABLED, FEATURE_AUTONOMY_QUALITY_ENABLED, FEATURE_AUTONOMY_RECOMMENDATION_ENABLED, FEATURE_IMAGE_VISION_ENABLED, FEATURE_VIDEO_VISION_ENABLED, FEATURE_SILENT_CLOSE_ENABLED, FEATURE_EMOJI_ONLY_SILENT_CLOSE_ENABLED, FEATURE_SILENT_CLOSE_REACTION_ENABLED, y los flags de evolución de agente). Si un flag está desactivado, el sistema se comporta como en la fase anterior. Excepción documentada: los eventos temporales no tienen flag (siempre cableados).
+Regla de oro: Todos los nuevos comportamientos de Fase 3+ están envueltos en feature flags (FEATURE_AUTONOMOUS_MODE, FEATURE_RECONTACT_ENABLED, FEATURE_PROMO_ENABLED, FEATURE_CALIBRATION_ENABLED, FEATURE_ADVANCED_BEHAVIOR, FEATURE_GENERAL_MODE_ENABLED, FEATURE_LINK_ENABLED, FEATURE_QUALITY_FEEDBACK_ENABLED, FEATURE_SANDBOX_AUTO_SEND, FEATURE_GRAY_ZONE_PROPOSAL_ENABLED, FEATURE_AUTONOMY_READINESS_ENABLED con sus derivados FEATURE_AUTONOMY_COINCIDENCE_ENABLED, FEATURE_AUTONOMY_QUALITY_ENABLED, FEATURE_AUTONOMY_RECOMMENDATION_ENABLED, FEATURE_IMAGE_VISION_ENABLED, FEATURE_VIDEO_VISION_ENABLED, FEATURE_SILENT_CLOSE_ENABLED, FEATURE_EMOJI_ONLY_SILENT_CLOSE_ENABLED, FEATURE_STICKER_ONLY_SILENT_CLOSE_ENABLED, FEATURE_SILENT_CLOSE_REACTION_ENABLED, y los flags de evolución de agente). Si un flag está desactivado, el sistema se comporta como en la fase anterior. Excepción documentada: los eventos temporales no tienen flag (siempre cableados).
 
 Regla de PRIORIDAD — feature flags en el .env real (fija desde 2026-09-02, obligatoria para toda implementación):
 
@@ -741,6 +741,11 @@ Invariantes: un mensaje de texto conserva sus palabras textuales (el tag nunca
 se filtra al texto); la marca de álbum no implica descarga ni análisis; el
 conteo del colapso es solo presentación (no se escribe en la DB).
 
+Una ráfaga hecha solo de stickers cierra sin responder (§4.26, camino 4): el
+`[sticker]` cuenta como media no vista, pero la puerta `media_unverified` no
+bloquea un cierre — esa puerta prohíbe una respuesta escrita a ciegas y el
+cierre no escribe nada.
+
 ---
 
 4.24 Visión de video con revisión local de fotogramas (FEATURE_VIDEO_VISION_ENABLED)
@@ -879,6 +884,15 @@ business_message VIP o Atención
            coherente que generar, y contestar un emoji con texto produce
            respuestas incoherentes. Puertas de seguridad intactas (media,
            emoción, riesgo, pregunta, incluido ❓/❔/⁉).
+        d) SOLO STICKERS (2026-12-09): la ráfaga entera son stickers (etiqueta
+           plana `[sticker]`), o stickers mezclados con emojis sin palabras.
+           Cierra SIEMPRE, en cualquier modo, sin esperar la precondición.
+           Un sticker no trae caption y el modelo no puede ver lo que muestra:
+           contestarlo es responder a ciegas. La puerta de `media_unverified`
+           NO bloquea este cierre (esa puerta prohíbe una respuesta escrita a
+           ciegas; el cierre no escribe nada). A diferencia del emoji, un
+           sticker NO se trata como respuesta a una pregunta de Diana (nadie
+           puede leerlo). Puertas de emoción y riesgo intactas.
       La lectura del Analyst nunca salta una puerta: solo puede ampliar la
       cobertura cuando el candado ya descartó el riesgo.
   → Decisor (orden: seguridad → zona gris → risk alto → molesta →
@@ -886,16 +900,19 @@ business_message VIP o Atención
       → action = "silent_close", reason = "cierre_sin_respuesta",
         draft_text = el borrador ya generado (lo usa el modo supervisado)
   → Modo autónomo (doble puerta L1 + L2 activa para ese VIP) o cierre por
-    SOLO EMOJIS (cualquier modo):
+    SOLO EMOJIS / SOLO STICKERS (cualquier modo):
       → BehaviorEngine.mark_read(ctx): marca leído, sin texto, sin typing ni delay
       → turno → TurnStatus.CLOSED_NO_REPLY (terminal)
       → BehaviorEngine.react(ctx) [FEATURE_SILENT_CLOSE_REACTION_ENABLED]:
         deja una reacción (❤ por defecto) con la cuenta personal por Telethon.
         Best-effort: si falla, el cierre ya hecho no se deshace ni se degrada.
       → SIN fila en turn_outcome_log, SIN historial de la dueña, SIN ajuste de confianza
-  → Modo supervisado (despedidas/acuses; el carril de solo emojis NO llega aquí):
+  → Modo supervisado (despedidas/acuses; los carriles de solo emojis y solo
+      stickers NO llegan aquí):
       → turno → PENDING_APPROVAL con el borrador + botón "🤐 Cerrar sin responder"
-        (el botón solo aparece cuando el candado se activó)
+        (desde 2026-12-09 el botón aparece en TODO borrador mientras el carril
+        esté vivo: la dueña puede decidir que cualquier turno ya no necesita
+        respuesta)
       → SIN fila en turn_outcome_log mientras espera (la escribe la entrega real)
       → "cerrar sin responder" → cancela la aprobación → CLOSED_NO_REPLY, sin envío,
         liberando el hold de zona gris si el borrador venía de un regen doctrinal
@@ -924,19 +941,44 @@ Diana era una pregunta, el emoji se lee como su respuesta (👍 a «¿te mando e
 video?») y el turno sigue el flujo normal — perder un sí/no sería peor que
 escribir una respuesta corta.
 
+**Excepción — solo stickers (2026-12-09).** Un turno cuya ráfaga ENTERA son
+stickers (la etiqueta plana `[sticker]` que escribe `telegram/media_tags.py`) o
+stickers mezclados con emojis, sin palabras ni dígitos, cierra siempre: no espera
+la precondición de la conversación cerrada. Motivo: un sticker no trae caption y
+el modelo no puede ver qué muestra; contestarlo produce una respuesta a ciegas.
+El VIP recibe el leído y, si la reacción está cableada, el corazón. La etiqueta
+hace que la media quede marcada como `media_unverified`; esa puerta NO bloquea el
+cierre porque prohíbe una respuesta **escrita** a ciegas y el cierre no escribe
+nada. A diferencia del emoji, un sticker no se lee como respuesta a una pregunta
+de Diana: nadie puede leer su contenido, así que cierra igual. Puertas de
+emoción y riesgo intactas. Un mensaje con sticker y palabras («[sticker] hola»)
+sigue el flujo normal. Kill-switch: `FEATURE_STICKER_ONLY_SILENT_CLOSE_ENABLED`.
+
+**Cerrar cualquier borrador (2026-12-09).** Con `FEATURE_SILENT_CLOSE_ENABLED`
+vivo, el botón «🤐 Cerrar sin responder» aparece en **todos** los borradores de
+la cola, no solo en los del candado: la dueña puede decidir que cualquier turno
+ya no necesita respuesta. Al pulsarlo el turno queda `closed_no_reply` (sin
+envío), se libera cualquier hold de zona gris y se deja la reacción (si está
+cableada). El turno no enseña nada: no escribe historial, no escribe
+`owner_outcome`, no corre hooks post-turno y no mueve la confianza. Si el
+borrador era normal, ya tenía su fila de `turn_outcome_log` creada al encolarse:
+su señal de reacción pendiente se marca «silencio» (que no ajusta la confianza)
+para que el siguiente mensaje del VIP no se puntúe como reacción a un mensaje
+que nunca salió. Con la bandera apagada no hay botón ni acción (kill-switch).
+
 **Reacción a los mensajes que no se responden (2026-12-05).** Tras un cierre
-silencioso real (autónomo, sandbox, solo emojis, o el cierre manual de la dueña
-desde la cola), el Behavior Engine intenta dejar una reacción con la cuenta
+silencioso real (autónomo, sandbox, solo emojis, solo stickers, o el cierre manual de la
+dueña desde la cola), el Behavior Engine intenta dejar una reacción con la cuenta
 personal vía Telethon, después del leído y después de que el turno quedó
 cerrado. Es best-effort: si la sesión no está configurada, el mensaje no tiene
 id, Telegram rechaza la reacción o se agota el plazo, el cierre se conserva y
 solo queda el leído. La reacción no es un mensaje: no se escribe historial, no
 se puntúa el turno, no abre la ventana de reacción del VIP y no toca la
 confianza. En supervisado, las despedidas y acuses siguen yendo a la cola de la
-dueña (sin reacción mientras esperan); solo el carril de solo emojis se resuelve
-sin pasar por ella.
+dueña (sin reacción mientras esperan); solo los carriles de solo emojis y solo
+stickers se resuelven sin pasar por ella.
 
-Candado — tres caminos, con las mismas puertas de seguridad:
+Candado — cuatro caminos, con las mismas puertas de seguridad:
 
 **Camino 1 — lista cerrada (determinista, sin LLM).** Cada mensaje de la ráfaga se compara
 por separado (un mensaje suelto es una ráfaga de uno) **después de quitarle los vocativos**
@@ -976,6 +1018,13 @@ ya estuviera cerrada. No hay texto que generar: el VIP recibe leído y, cuando e
 la reacción. Un emoji acompañado de palabras o dígitos no es «solo emojis» y sigue el flujo
 normal.
 
+**Camino 4 — solo stickers (2026-12-09).** Si la ráfaga ENTERA son stickers (la etiqueta
+plana `[sticker]`) o stickers mezclados con emojis, sin palabras ni dígitos, el turno cierra
+siempre, sin pedir que la conversación ya estuviera cerrada y sin la excepción de la
+pregunta (un sticker no se puede leer como respuesta). La etiqueta marca la media como
+`media_unverified`, pero esa puerta no aplica a un cierre: no se escribe nada. Un sticker
+con palabras sigue el flujo normal. Kill-switch: `FEATURE_STICKER_ONLY_SILENT_CLOSE_ENABLED`.
+
 - **Puertas que rechazan** (cualquiera basta para ir al flujo normal, y valen para los caminos
   1 y 2): `?` o `¿` (o los emojis ❓ ❔ ⁉) en el mensaje ENTRANTE (una pregunta nunca se
   cierra, ni siquiera una despedida exacta: "ok?", "¿bye?" → flujo normal); verbo de pedido
@@ -1011,7 +1060,9 @@ consumiría como reacción a un mensaje que nunca se envió. Si la dueña lo **a
 escala o la entrega falla**, el turno es un desenlace terminal normal: el hook post-turno corre
 entonces y puntúa el turno como cualquier otro (incluidos los hooks sombra que el candado había
 saltado). Si lo **cierra sin responder**, no queda fila, ni señal, ni evento de confianza: el
-turno no enseñó nada. El botón exige turno `pending_approval` + aprobación `waiting`; con la
+turno no enseñó nada (en un borrador normal la fila ya existía desde que se encoló — se
+neutraliza su señal pendiente como «silencio», que no mueve la confianza). El botón exige turno
+`pending_approval` + aprobación `waiting`; con la
 aprobación en `claimed` (entrega en vuelo) no cierra, y cerrar es un *discard*: libera también el
 hold de zona gris (cierra la consulta y descongela, conservando la policy viva).
 

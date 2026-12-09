@@ -30,7 +30,6 @@ from diana.application.cognitive_recovery import (
     rematerialize_drafts,
 )
 from diana.application.draft_variants import (
-    offers_closing_without_reply,
     read_versions,
     resolve_vip_display_name,
 )
@@ -114,6 +113,7 @@ async def run_startup_recovery(
     timers: RuntimeTimerStore | None = None,
     promo: PromoFinalizePort | None = None,
     feature_quality_feedback_enabled: bool = False,
+    feature_silent_close_enabled: bool = False,
     history: object | None = None,
 ) -> RecoveryStartupReport:
     """Safe F1 recovery on process start.
@@ -224,6 +224,7 @@ async def run_startup_recovery(
             vips=vips,
             history=history,
             feature_quality_feedback_enabled=feature_quality_feedback_enabled,
+            feature_silent_close_enabled=feature_silent_close_enabled,
         )
         if mid is not None:
             try:
@@ -569,6 +570,7 @@ async def _renotify_approval(
     vips: object | None = None,
     history: object | None = None,
     feature_quality_feedback_enabled: bool = False,
+    feature_silent_close_enabled: bool = False,
 ) -> int | None:
     """Re-send draft keyboard; return new owner message id when available.
 
@@ -595,11 +597,9 @@ async def _renotify_approval(
             show_quality_feedback=(
                 feature_quality_feedback_enabled and approval.vip_id is not None
             ),
-            # §4.26: un borrador de cierre reenviado tras un reinicio conserva
-            # el botón; la razón persistida es la única fuente.
-            show_close_without_reply=offers_closing_without_reply(
-                approval.cognitive_summary
-            ),
+            # §4.26 (2026-12-09): con el carril vivo, todo borrador reenviado
+            # conserva la opción de cerrar sin responder (solo reacción).
+            show_close_without_reply=feature_silent_close_enabled,
         )
     )
 

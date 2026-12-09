@@ -54,6 +54,7 @@ from diana.cognitive.exceptions import (
     TurnSupersededError,
 )
 from diana.cognitive.template_gate import is_phatic_template_reason
+from diana.cognitive.closing_gate import REACTION_ONLY_CLOSING_KINDS
 from diana.cognitive.models import (
     Decision,
     IncomingTurn,
@@ -3521,9 +3522,10 @@ class TurnOrchestrator:
 
         - sandbox test window or autonomous fan-out for THIS VIP (L1 + L2):
           read + ``CLOSED_NO_REPLY``.
-        - emoji-only turn (``closing_kind == "emoji"``): same, in ANY mode.
-          Explicit product rule (2026-12-05) — there is no coherent text to
-          write, so the bot only marks read and (when wired) reacts.
+        - reaction-only turn (``closing_kind`` emoji or sticker): same, in ANY
+          mode. Explicit product rule (2026-12-05 / 2026-12-09) — there is no
+          coherent text to write, so the bot only marks read and (when wired)
+          reacts.
         - supervised anything else: the owner keeps the decision — the draft
           reaches her queue with the closing option (the reason rides on the
           decision).
@@ -3630,18 +3632,19 @@ class TurnOrchestrator:
         Mirrors the autonomous send gate (AGENTS §4.19): the master switch
         alone never closes a VIP; the per-VIP activation is the second door.
 
-        Exception (2026-12-05): an emoji-only turn closes even in supervised
-        mode. It is an explicit product rule, not a discretionary silence:
-        there is no coherent text to generate, and the VIP gets a read receipt
-        (plus a reaction when wired). The double door still governs every
-        ambiguous closing (farewells, acknowledgements, the Analyst signal).
+        Exception (2026-12-05 / 2026-12-09): a reaction-only turn (emoji-only
+        or sticker-only) closes even in supervised mode. It is an explicit
+        product rule, not a discretionary silence: there is no coherent text
+        to generate, and the VIP gets a read receipt (plus a reaction when
+        wired). The double door still governs every ambiguous closing
+        (farewells, acknowledgements, the Analyst signal).
 
         The sandbox door also needs ``FEATURE_SANDBOX_AUTO_SEND``: with that
         flag off the test window keeps asking the owner for approval
         (AGENTS §4.20, byte-identical to the pre-flag behavior), so it must not
         close a turn on its own either.
         """
-        if closing_kind == "emoji":
+        if closing_kind in REACTION_ONLY_CLOSING_KINDS:
             return True
         if sandbox:
             return self._feature_sandbox_auto_send

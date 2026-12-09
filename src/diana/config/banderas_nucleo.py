@@ -193,6 +193,13 @@ CATALOGO: tuple[BanderaNucleo, ...] = (
         ),
     ),
     BanderaNucleo(
+        campo="feature_sticker_only_silent_close_enabled",
+        que_se_pierde=(
+            "Diana vuelve a contestar con texto los mensajes que solo traen "
+            "stickers, a ciegas de lo que muestran."
+        ),
+    ),
+    BanderaNucleo(
         campo="feature_silent_close_reaction_enabled",
         que_se_pierde=(
             "Cuando Diana no escribe, el VIP solo ve el mensaje marcado como "

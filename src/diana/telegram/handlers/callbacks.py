@@ -24,7 +24,6 @@ from diana.application.admin_trace_service import AdminTraceService
 from diana.application.draft_variants import (
     RegeneratingCallback,
     build_owner_draft_text,
-    offers_closing_without_reply,
 )
 from diana.application.escalation_fp_resume import (
     FpResumeOutcome,
@@ -1009,9 +1008,7 @@ def build_callback_router(
                             admin.quality_feedback_enabled
                             and approval.vip_id is not None
                         ),
-                        show_close_without_reply=offers_closing_without_reply(
-                            approval.cognitive_summary
-                        ),
+                        show_close_without_reply=admin.close_without_reply_enabled,
                     )
                     if query.message:
                         await query.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
@@ -1266,10 +1263,7 @@ def build_callback_router(
                                 chat_id=chat_id,
                                 show_quality_feedback=show_quality,
                                 show_close_without_reply=(
-                                    approval is not None
-                                    and offers_closing_without_reply(
-                                        approval.cognitive_summary
-                                    )
+                                    admin.close_without_reply_enabled
                                 ),
                             )
                         )

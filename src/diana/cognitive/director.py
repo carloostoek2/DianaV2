@@ -274,6 +274,11 @@ class CognitiveDirector:
         # an explicit product rule, not a discretionary silence. Injected bool;
         # False keeps the gate's pre-feature behavior byte-identical.
         feature_emoji_only_silent_close_enabled: bool = False,
+        # FEATURE_STICKER_ONLY_SILENT_CLOSE_ENABLED (2026-12-09): a burst made
+        # only of bare stickers (or stickers + emojis) closes like an emoji
+        # burst — there is no text to answer and the model cannot see the
+        # sticker. Injected bool; False keeps the pre-feature behavior.
+        feature_sticker_only_silent_close_enabled: bool = False,
     ) -> None:
         self._analyst = analyst
         self._planner = planner
@@ -290,6 +295,9 @@ class CognitiveDirector:
         self._silent_close_max_words = int(silent_close_max_words)
         self._feature_emoji_only_silent_close_enabled = bool(
             feature_emoji_only_silent_close_enabled
+        )
+        self._feature_sticker_only_silent_close_enabled = bool(
+            feature_sticker_only_silent_close_enabled
         )
         self._history = history
         self._analyst_history_limit = analyst_history_limit
@@ -1106,9 +1114,9 @@ class CognitiveDirector:
         them. Adding one would need a migration; the product value does not
         justify it today.
 
-        ``closing_kind == "emoji"`` is the explicit rule (2026-12-05): an
-        emoji-only burst closes in every mode. Other kinds keep the L1+L2
-        double door in the application layer.
+        ``closing_kind == "emoji"`` / ``"sticker"`` is the explicit rule
+        (2026-12-05 / 2026-12-09): a reaction-only burst closes in every mode.
+        Other kinds keep the L1+L2 double door in the application layer.
         """
         if not self._feature_silent_close_enabled:
             if (
@@ -1136,6 +1144,7 @@ class CognitiveDirector:
                 and self._outbound_is_recent(last_outbound_ts)
             ),
             emoji_only_enabled=self._feature_emoji_only_silent_close_enabled,
+            sticker_only_enabled=self._feature_sticker_only_silent_close_enabled,
         )
         await self._store(
             turn.turn_id,
@@ -1153,6 +1162,7 @@ class CognitiveDirector:
                     "farewell": "despedida",
                     "ack": "acuse",
                     "emoji": "solo emojis",
+                    "sticker": "solo stickers",
                 }.get(str(verdict.kind), "lectura del modelo"),
                 verdict.reason,
             )

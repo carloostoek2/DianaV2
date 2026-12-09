@@ -152,6 +152,7 @@ def make_director(
     silent_close: bool = False,
     silent_close_max_words: int = 8,
     emoji_only_silent_close: bool = False,
+    sticker_only_silent_close: bool = False,
 ) -> tuple[CognitiveDirector, InMemoryTraceStore, InMemoryMessageHistory]:
     history = history_port or InMemoryMessageHistory()
     trace = InMemoryTraceStore()
@@ -178,6 +179,8 @@ def make_director(
         director_kwargs["silent_close_max_words"] = silent_close_max_words
     if emoji_only_silent_close:
         director_kwargs["feature_emoji_only_silent_close_enabled"] = True
+    if sticker_only_silent_close:
+        director_kwargs["feature_sticker_only_silent_close_enabled"] = True
     director = CognitiveDirector(
         analyst=Analyst(fake_llm),
         planner=Planner(),
@@ -2790,6 +2793,58 @@ async def test_emoji_only_flag_off_keeps_the_normal_flow() -> None:
     comprehension = trace.get(turn.turn_id, "comprehension")
     assert comprehension["closing_without_reply"] is False
     assert comprehension["closing_kind"] is None
+
+
+@pytest.mark.asyncio
+async def test_sticker_only_closes_even_with_an_open_conversation() -> None:
+    """2026-12-09: solo stickers no se contesta — el modelo no ve el sticker."""
+    llm = FakeLLM(
+        structured_responses=[
+            _comprehension(intent="otro", emotion="positiva"),
+            _profile(safety=0.9),
+        ],
+        text_responses=["Qué lindo, amor"],
+    )
+    director, trace, _ = make_director(
+        llm,
+        silent_close=True,
+        sticker_only_silent_close=True,
+    )
+    # El handler marca la media como no vista; el cierre no escribe texto, así
+    # que esa puerta no aplica.
+    turn = _turn(text="[sticker]", media_unverified=True)
+
+    decision = await director.handle_turn(turn)
+
+    assert decision.action == "silent_close"
+    assert decision.closing_kind == "sticker"
+    comprehension = trace.get(turn.turn_id, "comprehension")
+    assert comprehension["closing_without_reply"] is True
+    assert comprehension["closing_kind"] == "sticker"
+    assert trace.get(turn.turn_id, "closing_gate")["reason"] == "sticker_only"
+
+
+@pytest.mark.asyncio
+async def test_sticker_only_flag_off_keeps_the_normal_flow() -> None:
+    """Kill-switch: con la bandera apagada el sticker vuelve al pipeline."""
+    llm = FakeLLM(
+        structured_responses=[
+            _comprehension(intent="otro", emotion="positiva"),
+            _profile(safety=0.9),
+        ],
+        text_responses=["Qué lindo, amor"],
+    )
+    director, trace, _ = make_director(
+        llm, silent_close=True, sticker_only_silent_close=False
+    )
+    turn = _turn(text="[sticker]", media_unverified=True)
+
+    decision = await director.handle_turn(turn)
+
+    assert decision.action != "silent_close"
+    assert decision.closing_kind is None
+    comprehension = trace.get(turn.turn_id, "comprehension")
+    assert comprehension["closing_without_reply"] is False
 
 
 @pytest.mark.asyncio

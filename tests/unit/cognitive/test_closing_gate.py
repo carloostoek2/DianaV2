@@ -17,6 +17,7 @@ from diana.cognitive.closing_gate import (
     ClosingVerdict,
     closing_verdict,
     is_emoji_only,
+    is_sticker_only,
     normalize,
 )
 
@@ -237,6 +238,80 @@ def test_emoji_only_still_respects_safety_doors() -> None:
 )
 def test_everything_else_keeps_the_normal_flow(text: str) -> None:
     assert _close(text).is_closing is False
+
+
+# ---------------------------------------------------------------------------
+# Solo stickers (2026-12-09)
+# ---------------------------------------------------------------------------
+
+
+def test_sticker_only_always_closes() -> None:
+    """Un sticker no trae texto: Diana no escribe, solo marca leído/reacciona."""
+    verdict = closing_verdict("[sticker]")  # outbound_closed=False a propósito
+    assert verdict.is_closing is True
+    assert verdict.kind == "sticker"
+    assert verdict.reason == "sticker_only"
+
+
+def test_sticker_only_closes_despite_media_unverified() -> None:
+    """La puerta de media sin ver prohíbe una respuesta A CIEGAS, no el silencio.
+
+    El handler marca el sticker como media no revisada; cerrar no escribe nada,
+    así que la puerta no aplica.
+    """
+    assert closing_verdict("[sticker]", media_unverified=True).is_closing is True
+
+
+def test_sticker_burst_closes() -> None:
+    assert closing_verdict("[sticker]\n[sticker]", media_unverified=True).is_closing
+    numbered = (
+        "(el VIP envió 2 mensajes seguidos)\n[1/2] [sticker]\n[2/2] [sticker]"
+    )
+    assert closing_verdict(numbered, media_unverified=True).is_closing is True
+
+
+def test_stickers_mixed_with_emojis_close() -> None:
+    """Sin palabras no hay nada que responder, aunque mezcle las dos formas."""
+    verdict = closing_verdict("[sticker]\n😘", media_unverified=True)
+    assert verdict.is_closing is True
+    assert verdict.kind == "sticker"
+
+
+def test_sticker_answering_dianas_question_still_closes() -> None:
+    """Un sticker no puede responder una pregunta: nadie puede leer su contenido."""
+    verdict = closing_verdict(
+        "[sticker]",
+        media_unverified=True,
+        last_outbound_text="¿Te mando el video, amor?",
+    )
+    assert verdict.is_closing is True
+
+
+def test_sticker_with_words_keeps_the_normal_flow() -> None:
+    assert closing_verdict("[sticker] hola", media_unverified=True).is_closing is False
+
+
+def test_sticker_rule_flag_off_restores_the_previous_behavior() -> None:
+    """Kill-switch: sin la regla nueva el sticker vuelve al flujo normal."""
+    assert (
+        closing_verdict(
+            "[sticker]", media_unverified=True, sticker_only_enabled=False
+        ).is_closing
+        is False
+    )
+
+
+def test_sticker_only_still_respects_safety_doors() -> None:
+    assert closing_verdict("[sticker]", emotion="molesta").is_closing is False
+    assert closing_verdict("[sticker]", risk="alto").is_closing is False
+
+
+def test_is_sticker_only_recognizes_the_pipeline_tag() -> None:
+    assert is_sticker_only("[sticker]") is True
+    assert is_sticker_only("  [STICKER] ") is True
+    assert is_sticker_only("[sticker] hola") is False
+    assert is_sticker_only("[imagen]") is False
+    assert is_sticker_only("") is False
 
 
 # ---------------------------------------------------------------------------

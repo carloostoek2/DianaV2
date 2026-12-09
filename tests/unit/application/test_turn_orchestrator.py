@@ -299,6 +299,7 @@ def _build(
         owner_telegram_id=OWNER_ID,
         delivery_mode=delivery_mode,  # type: ignore[arg-type]
         feature_advanced_behavior=feature_advanced_behavior,
+        feature_silent_close_enabled=True,
     )
     learn = learning or RecordingLearning(LearningService(traces))
     vips = vip_store or InMemoryVipStore()

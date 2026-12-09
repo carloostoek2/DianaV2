@@ -1,7 +1,8 @@
 """Cierre silencioso en la cola de la dueña (AGENTS §4.26).
 
-Cubre el botón "🤐 Cerrar sin responder": aparece SOLO cuando el candado
-determinista se activó, su callback va y vuelve, y al pulsarlo el turno cierra
+Cubre el botón "🤐 Cerrar sin responder": con el carril de cierre vivo aparece
+en TODO borrador (2026-12-09: la dueña puede decidir que cualquier turno ya no
+necesita respuesta), su callback va y vuelve, y al pulsarlo el turno cierra
 sin entregar nada al VIP.
 """
 
@@ -130,6 +131,7 @@ def graph() -> dict:
         traces=traces,
         turns=turns,
         owner_telegram_id=OWNER,
+        feature_silent_close_enabled=True,
     )
     return {
         "admin": admin,

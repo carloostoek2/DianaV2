@@ -976,6 +976,9 @@ def build_app(
         feature_escalation_fp_draft_enabled=(
             settings.feature_escalation_fp_draft_enabled
         ),
+        # §4.26 (2026-12-09): con el carril de cierre vivo, TODO borrador
+        # ofrece "Cerrar sin responder" (solo reacción).
+        feature_silent_close_enabled=settings.feature_silent_close_enabled,
     )
 
     catalog = get_persona_catalog()
@@ -1257,6 +1260,11 @@ def build_app(
         # 2026-12-05: a burst of only emojis always closes (no coherent text).
         feature_emoji_only_silent_close_enabled=(
             settings.feature_emoji_only_silent_close_enabled
+        ),
+        # 2026-12-09: a burst of only stickers (or stickers + emojis) always
+        # closes — the model cannot see what a sticker depicts.
+        feature_sticker_only_silent_close_enabled=(
+            settings.feature_sticker_only_silent_close_enabled
         ),
     )
 
@@ -1642,6 +1650,7 @@ def build_app(
         history=history,
         vips=vips,
         feature_quality_feedback_enabled=settings.feature_quality_feedback_enabled,
+        feature_silent_close_enabled=settings.feature_silent_close_enabled,
     )
 
     horario_apertura: Any | None = None
@@ -2028,6 +2037,7 @@ async def run_app_startup_recovery(app: AppContainer) -> Any:
         timers=app.runtime_timers,
         promo=app.promo,
         feature_quality_feedback_enabled=app.settings.feature_quality_feedback_enabled,
+        feature_silent_close_enabled=app.settings.feature_silent_close_enabled,
         history=app.history,
     )
 

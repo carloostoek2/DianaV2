@@ -1024,6 +1024,7 @@ async def test_regenerated_closing_lands_in_the_queue_with_the_button() -> None:
         director=_ClosingDirector([]),
         notifier=notifier,
         owner_telegram_id=OWNER,
+        feature_silent_close_enabled=True,
     )
 
     r = await svc.regenerate(turn_id, actor_id=OWNER)
@@ -1040,8 +1041,8 @@ async def test_regenerated_closing_lands_in_the_queue_with_the_button() -> None:
 
 
 @pytest.mark.asyncio
-async def test_regenerated_normal_draft_hides_the_close_button() -> None:
-    """Si la nueva versión ya no es un cierre, la opción desaparece."""
+async def test_regenerated_normal_draft_keeps_the_close_button() -> None:
+    """2026-12-09: la opción está en TODO borrador mientras el carril viva."""
     OWNER, approvals, turns, turn_id = await _pending_approval_fixture()
     approvals_row = await approvals.get_by_turn(turn_id)
     assert approvals_row is not None
@@ -1058,6 +1059,7 @@ async def test_regenerated_normal_draft_hides_the_close_button() -> None:
         director=FakeDirector(["otra cosa"]),
         notifier=notifier,
         owner_telegram_id=OWNER,
+        feature_silent_close_enabled=True,
     )
 
     r = await svc.regenerate(turn_id, actor_id=OWNER)
@@ -1065,6 +1067,26 @@ async def test_regenerated_normal_draft_hides_the_close_button() -> None:
     assert r.ok
     assert r.approval is not None
     assert r.approval.cognitive_summary == "regen_ok"
+    assert notifier.draft_edits[-1]["show_close_without_reply"] is True
+
+
+@pytest.mark.asyncio
+async def test_flag_off_hides_the_close_button() -> None:
+    """Kill-switch: con el carril apagado el DM vuelve al teclado clásico."""
+    OWNER, approvals, turns, turn_id = await _pending_approval_fixture()
+    notifier = FakeOwnerNotifier()
+    svc = DraftVariantService(
+        approvals=approvals,
+        turns=turns,
+        director=FakeDirector(["otra cosa"]),
+        notifier=notifier,
+        owner_telegram_id=OWNER,
+        feature_silent_close_enabled=False,
+    )
+
+    r = await svc.regenerate(turn_id, actor_id=OWNER)
+
+    assert r.ok
     assert notifier.draft_edits[-1]["show_close_without_reply"] is False
 
 

@@ -6,7 +6,7 @@ import asyncio
 import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -203,6 +203,8 @@ def _admin_graph(
     autonomy_readiness: object | None = None,
     feature_escalation_fp_draft_enabled: bool = False,
     reaction_sender: object | None = None,
+    feature_silent_close_enabled: bool = True,
+    outcome: object | None = None,
 ) -> dict:
     from diana.application.memory import InMemoryVipStore
 
@@ -249,6 +251,8 @@ def _admin_graph(
         feature_quality_feedback_enabled=feature_quality_feedback_enabled,
         autonomy_readiness=autonomy_readiness,  # type: ignore[arg-type]
         feature_escalation_fp_draft_enabled=feature_escalation_fp_draft_enabled,
+        feature_silent_close_enabled=feature_silent_close_enabled,
+        outcome=outcome,
     )
     return {
         "admin": admin,
@@ -2433,7 +2437,7 @@ async def test_draft_snapshot_provider_error_does_not_break_flow() -> None:
 
 @pytest.mark.asyncio
 async def test_closing_turn_offers_the_close_button() -> None:
-    """Solo el borrador del candado enciende la opción de cerrar sin responder."""
+    """El borrador del candado ofrece cerrar sin responder con el carril vivo."""
     g = _admin_graph()
     turn = await g["coordinator"].begin_turn(chat_id=42, trigger_message_id=7)
     await g["admin"].send_draft_for_approval(
@@ -2445,13 +2449,79 @@ async def test_closing_turn_offers_the_close_button() -> None:
 
 
 @pytest.mark.asyncio
-async def test_normal_draft_never_offers_the_close_button() -> None:
+async def test_every_draft_offers_the_close_button() -> None:
+    """2026-12-09: la dueña puede cerrar CUALQUIER borrador (solo reacción)."""
     g = _admin_graph()
     turn = await g["coordinator"].begin_turn(chat_id=42, trigger_message_id=7)
     await g["admin"].send_draft_for_approval(
         _incoming(turn.id), _decision(draft="hola", reason="ok_for_human_review"), turn.id
     )
+    assert g["notifier"].drafts[0].show_close_without_reply is True
+
+
+@pytest.mark.asyncio
+async def test_flag_off_hides_and_refuses_the_close_button() -> None:
+    """Kill-switch: sin el carril de cierre no hay opción ni acción."""
+    g = _admin_graph(feature_silent_close_enabled=False)
+    turn = await g["coordinator"].begin_turn(chat_id=42, trigger_message_id=7)
+    await g["admin"].send_draft_for_approval(
+        _incoming(turn.id),
+        _decision(draft="que descanses", reason="cierre_sin_respuesta"),
+        turn.id,
+    )
     assert g["notifier"].drafts[0].show_close_without_reply is False
+    await g["coordinator"].transition(turn.id, "pending_approval")
+
+    closed = await g["admin"].handle_close_without_reply(turn.id, actor_id=OWNER_ID)
+
+    assert closed is False
+    stored = await g["turns"].get(turn.id)
+    assert stored is not None and stored.status == "pending_approval"
+
+
+@pytest.mark.asyncio
+async def test_close_without_reply_works_on_a_normal_draft() -> None:
+    """Cualquier borrador se puede cerrar: sin envío, sin historial, con reacción."""
+    g = _admin_graph()
+    turn = await g["coordinator"].begin_turn(chat_id=42, trigger_message_id=7)
+    await g["admin"].send_draft_for_approval(
+        _incoming(turn.id), _decision(draft="hola", reason="ok_for_human_review"), turn.id
+    )
+    await g["coordinator"].transition(turn.id, "pending_approval")
+
+    closed = await g["admin"].handle_close_without_reply(turn.id, actor_id=OWNER_ID)
+
+    assert closed is True
+    stored = await g["turns"].get(turn.id)
+    assert stored is not None and stored.status == "closed_no_reply"
+    appr = await g["approvals"].get_by_turn(turn.id)
+    assert appr is not None and appr.status == "cancelled"
+    assert g["actuator"].send_count() == 0
+
+
+@pytest.mark.asyncio
+async def test_closing_a_normal_draft_neutralizes_its_pending_signal() -> None:
+    """La señal C3 pendiente no debe puntuar el siguiente mensaje del VIP."""
+
+    class _Outcome:
+        def __init__(self) -> None:
+            self.discarded: list[UUID] = []
+
+        async def discard_pending_signal(self, turn_id: UUID) -> None:
+            self.discarded.append(turn_id)
+
+    outcome = _Outcome()
+    g = _admin_graph(outcome=outcome)
+    turn = await g["coordinator"].begin_turn(chat_id=42, trigger_message_id=7)
+    await g["admin"].send_draft_for_approval(
+        _incoming(turn.id), _decision(draft="hola", reason="ok_for_human_review"), turn.id
+    )
+    await g["coordinator"].transition(turn.id, "pending_approval")
+
+    closed = await g["admin"].handle_close_without_reply(turn.id, actor_id=OWNER_ID)
+
+    assert closed is True
+    assert outcome.discarded == [turn.id]
 
 
 @pytest.mark.asyncio

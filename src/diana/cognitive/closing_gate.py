@@ -20,23 +20,33 @@ Two paths, one set of doors
 
 Doors (any rejection wins; order matters only for the reported reason):
 
-1. ``media_unverified`` — a photo/video nobody looked at never closes.
+1. ``media_unverified`` — a photo/video nobody looked at never closes. This
+   door exists to stop a BLIND WRITTEN reply; a reaction-only burst (see door
+   4) writes nothing, so it is exempt.
 2. emotion molesta / triste / ansiosa / urgente, or ``risk != "bajo"``.
 3. ``?`` / ``¿`` (or a question emoji) anywhere in the inbound text — a
    question is never a closing, not even an exact farewell (``"ok?"``,
    ``"¿bye?"``). It is checked on the RAW text because :func:`normalize`
    strips those marks from token edges.
-4. an emoji-only burst → closing, whatever the conversation state. "Solo
-   emojis" means the message carries emojis and nothing else: no words, no
-   digits, only emoji characters, their modifiers and punctuation. It is an
-   explicit product rule (2026-12-05): the VIP gets no written reply, only a
-   read receipt (and, when wired, a reaction). This door deliberately skips
-   the "conversation already closed" precondition: an emoji arrives at any
+4. a reaction-only burst → closing, whatever the conversation state. Two
+   forms, each behind its own switch:
+   - **emoji-only** (2026-12-05): the message carries emojis and nothing else
+     — no words, no digits, only emoji characters, their modifiers and
+     punctuation.
+   - **sticker-only** (2026-12-09): the whole message is the ``[sticker]`` tag
+     the inbound handler writes. A sticker never carries a caption and the
+     model cannot see what it depicts, so there is nothing to answer. A burst
+     mixing bare stickers with emojis also closes (kind ``sticker``).
+   Both are explicit product rules: the VIP gets no written reply, only a read
+   receipt (and, when wired, a reaction). This door deliberately skips the
+   "conversation already closed" precondition: the message arrives at any
    point in the chat and answering it produces incoherent text. It also skips
    the greeting door — a wave emoji (👋) is acknowledged with the reaction,
-   not with generated text. Exception: if Diana's last line is a question, the
-   emoji is treated as its answer (👍 to "¿te mando el video?") and the turn
-   keeps the normal flow, exactly like a text acknowledgement.
+   not with generated text. Exception (emoji only): if Diana's last line is a
+   question, the emoji is treated as its answer (👍 to "¿te mando el video?")
+   and the turn keeps the normal flow, exactly like a text acknowledgement.
+   A sticker does not get that exception: nobody can read it, so answering
+   would be blind.
 5. more than ``max_words`` words — closed-list path only: the cap exists
    because the list cannot read, and the Analyst (path 2) did read.
 6. exact farewell → closing. A farewell wins over an OUR open question ("bye"
@@ -76,8 +86,10 @@ __all__ = [
     "ClosingVerdict",
     "closing_verdict",
     "is_emoji_only",
+    "is_sticker_only",
     "normalize",
     "split_burst",
+    "REACTION_ONLY_CLOSING_KINDS",
 ]
 
 #: Techo de palabras (override por ``SILENT_CLOSE_MAX_WORDS``).
@@ -96,6 +108,13 @@ CLOSED_WINDOW_HOURS = 6
 #: that decides the action; a rename in one side alone would silently turn the
 #: button off.
 CLOSING_REASON = "cierre_sin_respuesta"
+
+#: Closing kinds that are "reaction media" — an emoji-only or sticker-only
+#: burst. They close in EVERY mode (AGENTS §4.26): there is no coherent text
+#: to generate, so the double door of the autonomous mode does not apply.
+#: Single source of truth: the Decider tags the decision with the kind and the
+#: application layer compares against this set.
+REACTION_ONLY_CLOSING_KINDS: frozenset[str] = frozenset({"emoji", "sticker"})
 
 
 def _with_enclitic(stems: tuple[str, ...], suffixes: tuple[str, ...]) -> set[str]:
@@ -445,6 +464,25 @@ def is_emoji_only(text: str) -> bool:
     return found
 
 
+#: Etiquetas que el pipeline escribe para un sticker (``telegram/media_tags``).
+#: Un sticker nunca trae caption, así que el mensaje entero es la etiqueta; el
+#: sufijo de álbum se acepta por defensa (los stickers no forman álbumes).
+_STICKER_TAGS: frozenset[str] = frozenset(
+    {"[sticker]", "[sticker parte de álbum]"}
+)
+
+
+def is_sticker_only(text: str) -> bool:
+    """True when the message is nothing but the bare sticker tag.
+
+    A sticker is reaction media, the twin of an emoji (2026-12-09): the
+    inbound handler writes ``[sticker]`` and nothing else (a sticker carries
+    no caption), and the model cannot see what it depicts. Assigning text to
+    it is what produced forced, incoherent replies.
+    """
+    return str(text or "").strip().lower() in _STICKER_TAGS
+
+
 
 def _normalize_token(token: str) -> str:
     """Lowercase token with laughs folded and 3+ char runs collapsed.
@@ -486,7 +524,7 @@ class ClosingVerdict:
 
     is_closing: bool
     reason: str
-    kind: str | None = None  # "farewell" | "ack" when is_closing
+    kind: str | None = None  # farewell | ack | emoji | sticker | model
 
 
 def _last_line_asks(text: str | None) -> bool:
@@ -598,6 +636,7 @@ def closing_verdict(
     model_says_no_reply: bool = False,
     outbound_closed: bool = False,
     emoji_only_enabled: bool = True,
+    sticker_only_enabled: bool = True,
 ) -> ClosingVerdict:
     """Decide whether ``text`` closes the turn without a written reply.
 
@@ -609,10 +648,13 @@ def closing_verdict(
     :data:`CLOSED_WINDOW_HOURS`). Without it nothing closes: the VIP's first
     farewell is answered with a short farewell.
 
-    Exception (2026-12-05): an emoji-only turn closes regardless of
-    ``outbound_closed`` (``emoji_only_enabled``). It is not a discretionary
-    silence: the VIP sent no words, the bot answers with a read receipt and a
-    reaction instead of generated text that cannot be coherent.
+    Exception (2026-12-05 / 2026-12-09): a reaction-only turn — emoji-only
+    (``emoji_only_enabled``) or sticker-only (``sticker_only_enabled``) —
+    closes regardless of ``outbound_closed`` and of ``media_unverified``. It
+    is not a discretionary silence: there are no words to answer, the bot
+    answers with a read receipt and a reaction instead of generated text that
+    cannot be coherent, and a close sends nothing, so the blind-reply door
+    does not apply.
 
     Two paths (AGENTS §4.26):
 
@@ -622,7 +664,24 @@ def closing_verdict(
       written reply. It never skips a door: questions, money, blocking intents,
       greetings, high risk, upset emotions and unseen media all still reject.
     """
-    if media_unverified:
+    messages = split_burst(text)
+    if not messages:
+        return ClosingVerdict(False, "empty")
+
+    # Reaction media (2026-12-05 / 2026-12-09): a burst made only of emojis
+    # and/or bare stickers is never answered with text. Computed BEFORE the
+    # media door because a sticker sets ``media_unverified`` upstream — that
+    # door forbids a blind WRITTEN reply, and a silent close writes nothing.
+    # Only stickers earn the exemption: an emoji burst flagged as unverified
+    # media is contradictory input, and the safe reading is the written reply.
+    has_sticker = any(is_sticker_only(message) for message in messages)
+    reaction_only = all(
+        (emoji_only_enabled and is_emoji_only(message))
+        or (sticker_only_enabled and is_sticker_only(message))
+        for message in messages
+    )
+
+    if media_unverified and not (reaction_only and has_sticker):
         return ClosingVerdict(False, "media_unverified")
     if str(emotion or "").strip().lower() in BLOCKING_EMOTIONS:
         return ClosingVerdict(False, "emotion")
@@ -635,23 +694,21 @@ def closing_verdict(
     if "?" in raw or "¿" in raw or any(ch in raw for ch in _QUESTION_EMOJIS):
         return ClosingVerdict(False, "question")
 
-    messages = split_burst(text)
-    if not messages:
-        return ClosingVerdict(False, "empty")
-
-    # Explicit product rule (2026-12-05): a burst made only of emojis is never
-    # answered with text. This door runs BEFORE the "conversation already
-    # closed" precondition: an emoji can arrive at any point, and answering it
-    # is what produced incoherent replies. Safety doors above still win.
+    # This door runs BEFORE the "conversation already closed" precondition:
+    # these messages can arrive at any point, and answering them is what
+    # produced incoherent replies. Safety doors above still win.
     #
-    # Exception: when Diana's last message ASKED something, the emoji is an
-    # answer (👍 to "¿te mando el video?"), not a bare reaction. Losing a yes/no
-    # answer would be worse than writing a short reply, so it keeps the normal
-    # flow — same door as a text acknowledgement.
-    if emoji_only_enabled and all(is_emoji_only(message) for message in messages):
-        if _last_line_asks(last_outbound_text):
+    # Exception (emojis only): when Diana's last message ASKED something, the
+    # emoji is an answer (👍 to "¿te mando el video?"), not a bare reaction.
+    # Losing a yes/no answer would be worse than writing a short reply. A
+    # sticker gets no such exception: nobody can read its content, so the
+    # answer would be blind.
+    if reaction_only:
+        pure_emoji = all(is_emoji_only(message) for message in messages)
+        if pure_emoji and _last_line_asks(last_outbound_text):
             return ClosingVerdict(False, "open_question")
-        return ClosingVerdict(True, "emoji_only", "emoji")
+        kind = "emoji" if pure_emoji else "sticker"
+        return ClosingVerdict(True, f"{kind}_only", kind)
 
     # 2026-11-25: silence only closes a conversation Diana ALREADY closed. The
     # first farewell of the VIP gets a short farewell back; only the VIP's

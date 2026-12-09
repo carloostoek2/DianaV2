@@ -103,8 +103,12 @@ APPROVAL_REASON_LABELS: dict[str, str] = {
 def offers_closing_without_reply(reason: str | None) -> bool:
     """True when the draft came from the closing latch (AGENTS §4.26).
 
-    Machine token matching, not text: a regeneration or a doctrine rule that
-    changes the reason also removes the option from the keyboard.
+    Since 2026-12-09 this no longer drives the owner keyboard — every draft
+    offers "Cerrar sin responder" while the feature is on. What survives is the
+    durable marker: a latch draft skipped its pre-decision hooks, and the
+    post-turn catch-up reads this answer to score it correctly when the owner
+    answers. Machine token matching, not text: a regeneration or a doctrine
+    rule that changes the reason also changes the marker.
     """
     return (reason or "").strip() == CLOSING_REASON
 
@@ -590,6 +594,7 @@ class DraftVariantService:
         vips: VipStore | None = None,
         max_variants: int = MAX_DRAFT_VARIANTS,
         feature_quality_feedback_enabled: bool = False,
+        feature_silent_close_enabled: bool = False,
     ) -> None:
         self._approvals = approvals
         self._turns = turns
@@ -602,6 +607,9 @@ class DraftVariantService:
         self._feature_quality_feedback_enabled = bool(
             feature_quality_feedback_enabled
         )
+        # §4.26 (2026-12-09): every draft offers "Cerrar sin responder" while
+        # the supervised close lane is enabled — the flag is the only switch.
+        self._feature_silent_close_enabled = bool(feature_silent_close_enabled)
 
     def _assert_owner(self, actor_id: int | None) -> None:
         if actor_id is None or actor_id != self._owner_telegram_id:
@@ -1026,9 +1034,7 @@ class DraftVariantService:
                     self._feature_quality_feedback_enabled
                     and approval.vip_id is not None
                 ),
-                show_close_without_reply=offers_closing_without_reply(
-                    approval.cognitive_summary
-                ),
+                show_close_without_reply=self._feature_silent_close_enabled,
             )
         except Exception:
             logger.exception(
