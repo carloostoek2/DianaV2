@@ -149,6 +149,7 @@ Principios rectores:
 - **Límites**: solo persiste el estado de la conexión; no modifica modelos de negocio existentes.
 - **Cableado**: `allowed_updates` de Lucien debe incluir `business_connection`. La dueña conecta su cuenta business a Lucien desde la app de Telegram (mismo procedimiento que ya usó con Diana).
 - **Config**: nuevas claves de entorno en Lucien: `LINK_CHAT_ID` (id del chat de coordinación) y `FEATURE_LINK_ENABLED` (default `false`).
+- **Prerrequisito de plataforma (verificado 2026-12-11)**: el DM bot-to-bot exige **Bot-to-Bot Communication Mode activado en @BotFather en AMBOS bots** (remitente y destinatario). Además, el primer contacto debe hacerse por **@username**: Telegram no resuelve el id numérico de un bot hasta que el chat entre ambos existe; a partir de ahí el id numérico funciona. Si se recrea cualquiera de los dos bots, hay que repetir ambos pasos y actualizar `LINK_CHAT_ID` en los dos lados (Diana espera el id del bot de Lucien; Lucien envía al id del bot de Diana).
 
 ### REQ-LNK-02 — Puntos de emisión (hooks de expulsión)
 
