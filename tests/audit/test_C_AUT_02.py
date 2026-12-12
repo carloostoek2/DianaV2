@@ -597,7 +597,7 @@ async def test_4_las_tres_cumplidas_activa_y_no_envia(
 
         # El panel (lo que ve la dueña) marca LISTO solo al que cumple las tres;
         # al otro le dice exactamente qué le falta.
-        panel = await app.autonomy_readiness.render_by_vip()
+        panel, _total_pages = await app.autonomy_readiness.render_by_vip()
         assert "Puerta lista — ✅ LISTO" in panel, f"el panel no marcó listo:\n{panel}"
         assert "Puerta lejos — ⏳ en camino" in panel, f"el panel marcó de más:\n{panel}"
         assert "Faltan: confianza 0.45 < 0.90." in panel, (

@@ -1428,11 +1428,16 @@ def menu_autonomy_keyboard() -> InlineKeyboardMarkup:
 
 def menu_autonomy_vip_keyboard(
     vips_data: list[tuple[int, str, bool, bool]],
+    *,
+    page: int = 0,
+    total_pages: int = 1,
 ) -> InlineKeyboardMarkup:
     """Per-VIP activation controls: ``(user_id, display_name, ready, auto_send)``.
 
     Only actionable VIPs get a button: activate when ready (and not already
     on), deactivate when on. Not-ready VIPs are shown as ⏳ in the text only.
+    ``vips_data`` carries the VIPs of the CURRENT page; when there are more
+    pages, a nav row walks the whole list (``vips:p<n>``, 1-based in the URL).
     """
     rows: list[list[InlineKeyboardButton]] = []
     for user_id, name, ready, auto_send in vips_data:
@@ -1454,6 +1459,30 @@ def menu_autonomy_vip_keyboard(
                     )
                 ]
             )
+    if total_pages > 1:
+        page = max(0, min(page, total_pages - 1))
+        nav: list[InlineKeyboardButton] = []
+        if page > 0:
+            nav.append(
+                InlineKeyboardButton(
+                    text="⬅️ Anterior",
+                    callback_data=encode_menu("autonomia", f"vips:p{page}"),
+                )
+            )
+        nav.append(
+            InlineKeyboardButton(
+                text=f"📄 {page + 1}/{total_pages}",
+                callback_data=encode_menu("autonomia", "vips"),
+            )
+        )
+        if page < total_pages - 1:
+            nav.append(
+                InlineKeyboardButton(
+                    text="Siguiente ➡️",
+                    callback_data=encode_menu("autonomia", f"vips:p{page + 2}"),
+                )
+            )
+        rows.append(nav)
     rows.append(_menu_back_row())
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

@@ -259,10 +259,37 @@ class TestByVipRender:
         service, _, _ = _make_service(
             source, trust, FakeVipStore([_vip(vip_ready, "Ana"), _vip(vip_waiting, "Beto")])
         )
-        body = asyncio.run(service.render_by_vip())
+        body, total_pages = asyncio.run(service.render_by_vip())
         assert "Ana" in body and "Beto" in body
         assert "LISTO" in body
         assert "en camino" in body
+        assert total_pages == 1
+
+    def test_render_by_vip_paginates_all_vips(self) -> None:
+        """More VIPs than a page are reachable page by page, none hidden."""
+        source = [_finished_row() for _ in range(3)]
+        vips = [_vip(uuid4(), f"VIP {i:02d}") for i in range(12)]
+        service, _, _ = _make_service(source, [], FakeVipStore(vips))
+
+        first, total_pages = asyncio.run(service.render_by_vip(page=0))
+        assert total_pages == 2
+        assert "Página 1 de 2" in first
+        assert "VIP 00" in first
+        assert "y 2 VIPs más" not in first
+
+        second, total_pages_2 = asyncio.run(service.render_by_vip(page=1))
+        assert total_pages_2 == 2
+        assert "Página 2 de 2" in second
+        assert "VIP 09" not in second
+        assert "VIP 10" in second and "VIP 11" in second
+
+    def test_render_by_vip_page_is_clamped(self) -> None:
+        source = [_finished_row() for _ in range(3)]
+        vips = [_vip(uuid4(), f"VIP {i:02d}") for i in range(12)]
+        service, _, _ = _make_service(source, [], FakeVipStore(vips))
+        body, total_pages = asyncio.run(service.render_by_vip(page=99))
+        assert total_pages == 2
+        assert "Página 2 de 2" in body
 
 
 class TestReadinessSnapshot:

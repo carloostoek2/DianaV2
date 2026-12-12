@@ -29,10 +29,11 @@ from diana.cognitive.thresholds import DEFAULT_AUTONOMOUS_THRESHOLDS
 
 logger = logging.getLogger("diana.application")
 
-__all__ = ["AutonomyReadinessService", "VipReadiness"]
+__all__ = ["AutonomyReadinessService", "VipReadiness", "VIPS_PER_PAGE"]
 
-# Telegram message cap: keep each rendered view bounded.
-_MAX_VIPS_PER_VIEW = 10
+# Telegram message cap: keep each rendered view bounded. The "por VIP" view
+# pages through the list with these many VIPs per page.
+VIPS_PER_PAGE = 10
 
 
 class TrustBudgetReader(Protocol):
@@ -408,7 +409,7 @@ class AutonomyReadinessService:
             f"Coincidencia: {rate_label} "
             f"({summary['aciertos']} aciertos / {casos or 1} casos de envío)",
         ]
-        disagreements = summary["desacuerdos_list"][:_MAX_VIPS_PER_VIEW]
+        disagreements = summary["desacuerdos_list"][:VIPS_PER_PAGE]
         if not disagreements:
             lines += ["", "Sin desacuerdos recientes. ✨"]
         else:
@@ -433,7 +434,18 @@ class AutonomyReadinessService:
         )
         return "\n".join(lines)
 
-    async def render_by_vip(self) -> str:
+    async def render_by_vip(
+        self,
+        page: int = 0,
+        per_page: int = VIPS_PER_PAGE,
+    ) -> tuple[str, int]:
+        """Per-VIP readiness, paginated so every VIP can be inspected.
+
+        Returns ``(body, total_pages)``. More VIPs than fit in one Telegram
+        message used to collapse into "… y N VIPs más", leaving the owner no
+        way to see them. Pagination keeps the message bounded without hiding
+        any VIP: page 0 is the first ``per_page`` entries of the ranking.
+        """
         readiness_list = await self._by_vip()
         lines = [
             "🧭 Camino a la autonomía — Por VIP",
@@ -444,8 +456,17 @@ class AutonomyReadinessService:
         ]
         if not readiness_list:
             lines += ["", "Todavía no hay VIPs medidos."]
-            return "\n".join(lines)
-        shown = readiness_list[:_MAX_VIPS_PER_VIEW]
+            return "\n".join(lines), 1
+        per_page = max(1, int(per_page))
+        total_pages = max(1, -(-len(readiness_list) // per_page))
+        page = max(0, min(int(page), total_pages - 1))
+        start = page * per_page
+        shown = readiness_list[start : start + per_page]
+        if total_pages > 1:
+            lines.append(
+                f"\nPágina {page + 1} de {total_pages} "
+                f"({len(readiness_list)} VIPs en total)."
+            )
         for item in shown:
             state = "✅ LISTO" if item.ready else "⏳ en camino"
             send = " · envío autónomo ON" if item.auto_send else ""
@@ -461,11 +482,8 @@ class AutonomyReadinessService:
                 lines.append("   (sin confianza medida todavía)")
             if not item.ready:
                 lines.append(f"   {self._not_ready_reason(item)}")
-        hidden = len(readiness_list) - len(shown)
-        if hidden > 0:
-            lines.append(f"\n… y {hidden} VIPs más.")
         lines.append(
             "\nActiva o apaga con los botones de abajo (solo si están "
             "disponibles)."
         )
-        return "\n".join(lines)
+        return "\n".join(lines), total_pages

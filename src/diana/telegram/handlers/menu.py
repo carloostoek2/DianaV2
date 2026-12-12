@@ -24,7 +24,10 @@ from aiogram.types import CallbackQuery, Message
 from diana.application.admin_metrics_service import AdminMetricsService
 from diana.application.admin_shadow_service import AdminShadowService
 from diana.application.admin_trace_service import AdminTraceService
-from diana.application.autonomy_readiness_service import AutonomyReadinessService
+from diana.application.autonomy_readiness_service import (
+    VIPS_PER_PAGE,
+    AutonomyReadinessService,
+)
 from diana.application.ephemeral_event_service import EphemeralEventService
 from diana.application.persona_admin_service import PersonaAdminService
 from diana.application.ports import (
@@ -1122,10 +1125,21 @@ async def _dispatch_action(
                 elif action == "comparativas":
                     body = await autonomy_readiness.render_comparativas()
                 else:
-                    body = await autonomy_readiness.render_by_vip()
+                    page = 0
+                    if parsed.extra and parsed.extra.startswith("p"):
+                        try:
+                            page = max(0, int(parsed.extra[1:]) - 1)
+                        except ValueError:
+                            page = 0
+                    body, total_pages = await autonomy_readiness.render_by_vip(
+                        page=page
+                    )
                     readiness = await autonomy_readiness.list_readiness()
+                    page = max(0, min(page, total_pages - 1))
+                    start = page * VIPS_PER_PAGE
+                    page_items = readiness[start : start + VIPS_PER_PAGE]
                     buttons: list[tuple[int, str, bool, bool]] = []
-                    for item in readiness:
+                    for item in page_items:
                         vip = await vips.get_by_id(item.vip_id)
                         if vip is None:
                             continue
@@ -1137,7 +1151,13 @@ async def _dispatch_action(
                                 item.auto_send,
                             )
                         )
-                    await _show(message, body, menu_autonomy_vip_keyboard(buttons))
+                    await _show(
+                        message,
+                        body,
+                        menu_autonomy_vip_keyboard(
+                            buttons, page=page, total_pages=total_pages
+                        ),
+                    )
                     return
                 await _show(message, body, menu_autonomy_keyboard())
                 return

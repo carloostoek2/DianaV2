@@ -606,11 +606,32 @@ def test_menu_autonomy_keyboard_and_actions() -> None:
     assert "m:autonomia:activate:123" in data
     assert "m:autonomia:deactivate:456" in data
 
+    # Pagination walks the whole VIP list; the page counter keeps its URL form.
+    paged_kb = menu_autonomy_vip_keyboard(
+        [(123, "Ana", True, False)], page=1, total_pages=3
+    )
+    data = [btn.callback_data for row in paged_kb.inline_keyboard for btn in row]
+    assert "m:autonomia:vips:p1" in data  # Anterior (unlocks page 1)
+    assert "m:autonomia:vips:p3" in data  # Siguiente (unlocks page 3)
+    assert all(len(d.encode("utf-8")) <= 64 for d in data)
+
+    last_kb = menu_autonomy_vip_keyboard([], page=2, total_pages=3)
+    last_data = [
+        btn.callback_data for row in last_kb.inline_keyboard for btn in row
+    ]
+    assert "m:autonomia:vips:p3" not in last_data  # no next on the last page
+    assert "m:autonomia:vips:p2" in last_data  # Anterior
+
     parsed = parse_menu_callback("m:autonomia:activate:123")
     assert parsed is not None
     assert parsed.category == "autonomia"
     assert parsed.action == "activate"
     assert parsed.extra == "123"
+
+    parsed_page = parse_menu_callback("m:autonomia:vips:p2")
+    assert parsed_page is not None
+    assert parsed_page.action == "vips"
+    assert parsed_page.extra == "p2"
 
 
 @pytest.mark.asyncio
