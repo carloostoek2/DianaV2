@@ -74,6 +74,7 @@ class RecoveryStartupReport(BaseModel):
     expired_delivering_or_stale: int = 0
     expired_recoverable: int = 0
     re_notified_approvals: int = 0
+    re_notify_failed: int = 0
     orphan_approvals_cancelled: int = 0
     recovered_deliveries: int = 0
     zombie_turns_expired: int = 0
@@ -184,14 +185,22 @@ async def run_startup_recovery(
             applied = await deliveries.update_status(row.id, "expired")
             if applied:
                 expired_recoverable += 1
-                await notifier.notify_info(
-                    f"Startup: expired pending delivery {row.id} for chat "
-                    f"{row.chat_id}; re-approve required",
-                    chat_id=row.chat_id,
-                )
+                # Best-effort: a Telegram hiccup must never abort startup.
+                try:
+                    await notifier.notify_info(
+                        f"Startup: expired pending delivery {row.id} for chat "
+                        f"{row.chat_id}; re-approve required",
+                        chat_id=row.chat_id,
+                    )
+                except Exception:
+                    logger.exception(
+                        "recovery_expired_notify_failed",
+                        extra={"delivery_id": str(row.id)},
+                    )
 
     waiting = await list_waiting_approvals(approvals)
     re_notified = 0
+    re_notify_failed = 0
     orphan_cancelled = 0
     for approval in waiting:
         # Defense in depth: never re-notify an approval whose turn is terminal
@@ -218,14 +227,28 @@ async def run_startup_recovery(
                         },
                     )
                 continue
-        mid = await _renotify_approval(
-            notifier,
-            approval,
-            vips=vips,
-            history=history,
-            feature_quality_feedback_enabled=feature_quality_feedback_enabled,
-            feature_silent_close_enabled=feature_silent_close_enabled,
-        )
+        # Re-notifying is best-effort: if Telegram is unreachable (5xx /
+        # timeouts) the bot must still start and resume polling once the API
+        # recovers. The approval stays "waiting" for the next re-notify pass.
+        try:
+            mid = await _renotify_approval(
+                notifier,
+                approval,
+                vips=vips,
+                history=history,
+                feature_quality_feedback_enabled=feature_quality_feedback_enabled,
+                feature_silent_close_enabled=feature_silent_close_enabled,
+            )
+        except Exception:
+            re_notify_failed += 1
+            logger.exception(
+                "recovery_renotify_failed",
+                extra={
+                    "turn_id": str(approval.turn_id),
+                    "chat_id": approval.chat_id,
+                },
+            )
+            continue
         if mid is not None:
             try:
                 await approvals.set_owner_message_id(approval.turn_id, mid)
@@ -240,6 +263,7 @@ async def run_startup_recovery(
         expired_delivering_or_stale=len(plan.to_expire),
         expired_recoverable=0 if behavior is not None else len(plan.recoverable),
         re_notified_approvals=re_notified,
+        re_notify_failed=re_notify_failed,
         orphan_approvals_cancelled=orphan_cancelled,
         recovered_deliveries=recovered,
         zombie_turns_expired=zombie_count,
@@ -254,6 +278,7 @@ async def run_startup_recovery(
             "expired_midflight": report.expired_delivering_or_stale,
             "expired_recoverable": report.expired_recoverable,
             "re_notified": report.re_notified_approvals,
+            "re_notify_failed": report.re_notify_failed,
             "recovered": report.recovered_deliveries,
             "zombie_turns_expired": report.zombie_turns_expired,
             "drafts_rematerialized": report.drafts_rematerialized,
@@ -265,6 +290,7 @@ async def run_startup_recovery(
     if (
         recovered
         or re_notified
+        or re_notify_failed
         or orphan_cancelled
         or plan.to_expire
         or zombie_count
@@ -272,7 +298,11 @@ async def run_startup_recovery(
         or timer_recovered
         or promos_recovered
     ):
-        await _notify_recovery_summary(notifier, report)
+        # The summary is informational: a send failure must not abort startup.
+        try:
+            await _notify_recovery_summary(notifier, report)
+        except Exception:
+            logger.exception("recovery_summary_notify_failed")
 
     return report
 
@@ -522,6 +552,11 @@ async def _notify_recovery_summary(
         lines.append(
             f"  • {report.re_notified_approvals} borrador(es) re-notificado(s)"
         )
+    if report.re_notify_failed:
+        lines.append(
+            f"  • {report.re_notify_failed} borrador(es) no reenviado(s): Telegram"
+            " no respondio; sigue(n) en la cola"
+        )
     if report.orphan_approvals_cancelled:
         lines.append(
             f"  • {report.orphan_approvals_cancelled} borrador(es) sin turno"
@@ -548,6 +583,7 @@ async def _notify_recovery_summary(
         [
             report.recovered_deliveries,
             report.re_notified_approvals,
+            report.re_notify_failed,
             report.orphan_approvals_cancelled,
             report.expired_delivering_or_stale,
             report.zombie_turns_expired,

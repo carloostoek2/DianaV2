@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -331,6 +332,80 @@ async def test_startup_renotifies_all_when_turns_not_passed() -> None:
     assert report.re_notified_approvals == 2
     assert report.orphan_approvals_cancelled == 0
     assert len(notifier.drafts) == 2
+
+
+@pytest.mark.asyncio
+async def test_startup_survives_telegram_outage_during_renotify() -> None:
+    """A Telegram 5xx/timeout while re-notifying must not abort startup.
+
+    Observed in production: Telegram answered 502 Bad Gateway for every call,
+    the startup re-notify raised, the process exited and systemd restarted it
+    in a loop. Recovery is best-effort: count the failures and keep going so
+    polling resumes once the API recovers.
+    """
+
+    class _TelegramDownNotifier(FakeOwnerNotifier):
+        async def notify_draft(self, payload: Any) -> int | None:
+            raise RuntimeError("Telegram server says - Bad Gateway")
+
+        async def notify_info(
+            self, text: str, *, chat_id: int | None = None
+        ) -> None:
+            raise RuntimeError("Telegram server says - Bad Gateway")
+
+    deliveries = InMemoryPendingDeliveryStore()
+    approvals = InMemoryPendingApprovalStore()
+    notifier = _TelegramDownNotifier()
+    a1 = _approval()
+    a2 = _approval()
+    await approvals.create_waiting(a1)
+    await approvals.create_waiting(a2)
+
+    report = await run_startup_recovery(
+        deliveries=deliveries,
+        approvals=approvals,
+        notifier=notifier,  # type: ignore[arg-type]
+        clock=ImmediateClock(),
+        stale_after=timedelta(minutes=30),
+    )
+
+    assert report.re_notified_approvals == 0
+    assert report.re_notify_failed == 2
+    # Drafts are kept for the next restart / owner queue — never dropped.
+    for a in (a1, a2):
+        stored = await approvals.get_by_turn(a.turn_id)
+        assert stored is not None and stored.status == "waiting"
+
+
+@pytest.mark.asyncio
+async def test_startup_survives_summary_notify_failure() -> None:
+    """The recovery summary is informational: a send failure must not abort."""
+    deliveries = InMemoryPendingDeliveryStore()
+    approvals = InMemoryPendingApprovalStore()
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+
+    class _SummaryOnlyDownNotifier(FakeOwnerNotifier):
+        async def notify_info(
+            self, text: str, *, chat_id: int | None = None
+        ) -> None:
+            if chat_id is None:
+                raise RuntimeError("Telegram server says - Bad Gateway")
+            await super().notify_info(text, chat_id=chat_id)
+
+    notifier = _SummaryOnlyDownNotifier()
+    mid = _delivery(status="pending")
+    await deliveries.insert_pending(mid)
+    await deliveries.update_status(mid.id, "delivering")
+
+    report = await run_startup_recovery(
+        deliveries=deliveries,
+        approvals=approvals,
+        notifier=notifier,  # type: ignore[arg-type]
+        clock=ImmediateClock(now=now),
+        stale_after=timedelta(minutes=30),
+    )
+
+    assert report.expired_delivering_or_stale == 1
 
 
 @pytest.mark.asyncio
