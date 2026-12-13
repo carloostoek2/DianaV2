@@ -1764,10 +1764,21 @@ class TurnOrchestrator:
                 pre_delay=pre_delay,
                 mode=mode,
             )
+            sleep_completed = False
             try:
                 await self._sleep_seconds(pre_delay)
+                sleep_completed = True
             finally:
-                if timer_id is not None and self._runtime_timers is not None:
+                # Solo el camino normal es dueño del timer. Si el proceso se
+                # apaga (tarea cancelada), el timer DEBE quedar activo para que
+                # la recuperación de arranque retome el turno; completarlo aquí
+                # deja un turno ``waiting_delay`` sin timer y la recuperación lo
+                # marca como huérfano (el mensaje del VIP se pierde).
+                if (
+                    sleep_completed
+                    and timer_id is not None
+                    and self._runtime_timers is not None
+                ):
                     try:
                         await self._runtime_timers.mark_completed(timer_id)
                     except Exception:

@@ -2785,6 +2785,44 @@ async def test_pre_delay_persists_channel_type() -> None:
 
 
 @pytest.mark.asyncio
+async def test_cancelled_pre_delay_keeps_timer_active_for_restart_recovery() -> None:
+    """Shutdown mid-wait leaves the timer active so startup can resume it.
+
+    Regression: the ``finally`` around the pre-delay sleep marked the timer
+    completed even when the task was cancelled, leaving a ``waiting_delay``
+    turn with no live timer. Startup recovery then failed it as an orphan and
+    the VIP message lost its turn.
+    """
+    decision = Decision(
+        action="approve",
+        reason="ok",
+        evaluation=_eval(),
+        draft_text="draft",
+    )
+    timers = InMemoryRuntimeTimerStore()
+    g = _build(FakeDirector(decision), delay_policy=FixedDelayPolicy(initial=5.0))
+    g["orch"]._runtime_timers = timers  # noqa: SLF001
+
+    task = asyncio.create_task(
+        g["orch"].handle_vip_message(_vip(text="vip waiting"))
+    )
+    for _ in range(200):
+        if timers._timers:  # noqa: SLF001
+            break
+        await asyncio.sleep(0.005)
+    assert len(timers._timers) == 1  # noqa: SLF001
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    (timer,) = timers._timers.values()  # noqa: SLF001
+    assert timer.status == "active"
+    turn = await g["turns"].get(timer.turn_id)
+    assert turn is not None and turn.status == "waiting_delay"
+
+
+@pytest.mark.asyncio
 async def test_autonomous_prepare_sets_skip_initial_delay() -> None:
     """Post-delay autonomous deliver must skip BehaviorEngine initial delay."""
     spy = _CapturingDeliverer()
