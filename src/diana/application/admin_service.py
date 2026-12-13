@@ -2181,16 +2181,24 @@ class AdminService:
     async def _maybe_react_to_closed_turn(
         self, approval: ApprovalRecord
     ) -> None:
-        """Leave Diana's reaction on a turn the owner closed without replying.
+        """Mark read + react on a turn the owner closed without replying.
 
         2026-12-05: every ``closed_no_reply`` outcome should look like "I saw
         it" rather than a bare read receipt — the automatic silent close and
-        this manual one included. Best-effort by contract: no sender wired,
-        no trigger message id, or a Telegram refusal all leave the close
-        exactly as it was.
+        this manual one included. 2026-12-13: the manual path only reacted and
+        never marked the message read; both now go through the engine's single
+        ``acknowledge_silent_close`` (read first, then reaction), so the two
+        halves of the close cannot drift apart again.
+
+        Best-effort by contract: the owner's close is final — a refused read or
+        reaction never reopens or degrades the turn.
         """
+        acknowledge = getattr(self._behavior, "acknowledge_silent_close", None)
         react = getattr(self._behavior, "react", None)
-        if not callable(react):
+        mark_read = getattr(self._behavior, "mark_read", None)
+        if not callable(acknowledge) and not callable(react) and not callable(
+            mark_read
+        ):
             return
         # Same freeze rule as the automatic close: a frozen VIP gets no visible
         # interaction. A gray-zone freeze was already released above, so this
@@ -2204,10 +2212,28 @@ class AdminService:
             mode=self._delivery_mode,
         )
         try:
-            await react(ctx)
+            if callable(acknowledge):
+                ack = await acknowledge(ctx)
+                read_ok = bool(getattr(ack, "read", False))
+            else:
+                # Behavior doubles that predate the shared process: same
+                # order as the engine (read first, reaction only if it read).
+                read_ok = (
+                    bool(await mark_read(ctx)) if callable(mark_read) else False
+                )
+                if read_ok and callable(react):
+                    await react(ctx)
+            if not read_ok:
+                logger.info(
+                    "close_without_reply_mark_read_failed",
+                    extra={
+                        "turn_id": str(approval.turn_id),
+                        "chat_id": approval.chat_id,
+                    },
+                )
         except Exception:
             logger.exception(
-                "close_without_reply_reaction_failed",
+                "close_without_reply_acknowledge_failed",
                 extra={
                     "turn_id": str(approval.turn_id),
                     "chat_id": approval.chat_id,

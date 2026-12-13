@@ -205,6 +205,7 @@ def _admin_graph(
     reaction_sender: object | None = None,
     feature_silent_close_enabled: bool = True,
     outcome: object | None = None,
+    actuator: object | None = None,
 ) -> dict:
     from diana.application.memory import InMemoryVipStore
 
@@ -214,7 +215,7 @@ def _admin_graph(
     escalations = InMemoryEscalationStore()
     traces = InMemoryTraceReaderWriter()
     notifier = FakeOwnerNotifier()
-    actuator = FakeTelegramActuator()
+    actuator = actuator or FakeTelegramActuator()
     vips = vip_store if vip_store is not None else InMemoryVipStore()
     behavior = behavior_override or BehaviorEngine(
         actuator,
@@ -2571,8 +2572,62 @@ async def test_close_without_reply_leaves_a_reaction() -> None:
     closed = await g["admin"].handle_close_without_reply(turn.id, actor_id=OWNER_ID)
 
     assert closed is True
+    # 2026-12-13: el cierre manual marca leído ANTES de reaccionar.
+    assert g["actuator"].read_count() == 1
+    assert g["actuator"].calls[0]["op"] == "read_business_message"
+    assert g["actuator"].calls[0]["message_id"] == 7
     assert sender.calls == [(42, 7)]
     assert g["actuator"].send_count() == 0
+
+
+@pytest.mark.asyncio
+async def test_close_without_reply_marks_read_even_without_a_reaction_sender() -> None:
+    """El leído no depende de la reacción: sin sesión de reacción también se marca."""
+    g = _admin_graph()
+    turn = await g["coordinator"].begin_turn(chat_id=42, trigger_message_id=7)
+    await g["admin"].send_draft_for_approval(
+        _incoming(turn.id),
+        _decision(draft="que descanses", reason="cierre_sin_respuesta"),
+        turn.id,
+    )
+    await g["coordinator"].transition(turn.id, "pending_approval")
+
+    closed = await g["admin"].handle_close_without_reply(turn.id, actor_id=OWNER_ID)
+
+    assert closed is True
+    assert g["actuator"].read_count() == 1
+    assert g["actuator"].send_count() == 0
+
+
+@pytest.mark.asyncio
+async def test_close_without_reply_still_closes_when_read_is_refused() -> None:
+    """El cierre de la dueña es definitivo: si Telegram rechaza el leído, igual cierra."""
+
+    class _ReadRefusingActuator(FakeTelegramActuator):
+        async def read_business_message(
+            self, chat_id, message_id, *, business_connection_id
+        ):
+            raise RuntimeError("telegram down")
+
+    sender = _RecordingReaction()
+    g = _admin_graph(
+        reaction_sender=sender, actuator=_ReadRefusingActuator()
+    )
+    turn = await g["coordinator"].begin_turn(chat_id=42, trigger_message_id=7)
+    await g["admin"].send_draft_for_approval(
+        _incoming(turn.id),
+        _decision(draft="que descanses", reason="cierre_sin_respuesta"),
+        turn.id,
+    )
+    await g["coordinator"].transition(turn.id, "pending_approval")
+
+    closed = await g["admin"].handle_close_without_reply(turn.id, actor_id=OWNER_ID)
+
+    assert closed is True
+    stored = await g["turns"].get(turn.id)
+    assert stored is not None and stored.status == "closed_no_reply"
+    # Sin leído no se reacciona: una reacción sin "visto" es el estado que se corrige.
+    assert sender.calls == []
 
 
 @pytest.mark.asyncio

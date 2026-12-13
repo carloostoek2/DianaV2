@@ -46,6 +46,21 @@ class DeliveryProgress:
 DeliveryProgressCallback = Callable[[DeliveryProgress], Awaitable[None]]
 
 
+@dataclass(frozen=True)
+class SilentCloseAck:
+    """Visible half of a silent close: read receipt first, then reaction.
+
+    Returned by ``BehaviorEngine.acknowledge_silent_close`` so every path that
+    closes a turn without writing (the automatic ``silent_close`` and the
+    owner's "🤐 Cerrar sin responder") reports the same two facts instead of
+    assembling the sequence on its own — that drift is how the manual close
+    ended up reacting without ever marking the message read.
+    """
+
+    read: bool
+    reacted: bool
+
+
 @runtime_checkable
 class TelegramActuatorPort(Protocol):
     """Telegram I/O for Business messages. Implementations must not decide content."""
@@ -127,6 +142,7 @@ __all__ = [
     "DeliveryProgressCallback",
     "DeliveryResult",
     "ProgressKind",
+    "SilentCloseAck",
     "TelegramActuatorPort",
     "TelegramReactionPort",
     "TransientSendError",

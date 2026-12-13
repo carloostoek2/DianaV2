@@ -3564,8 +3564,25 @@ class TurnOrchestrator:
                 and not (sandbox and self._feature_sandbox_auto_send)
             ),
         )
-        mark_read = getattr(self._behavior, "mark_read", None)
-        read_ok = bool(await mark_read(ctx)) if callable(mark_read) else False
+        # The engine owns the whole visible half (read + reaction): one process
+        # shared with the owner's "🤐 Cerrar sin responder" path. The read is
+        # still the gate here — if Telegram refused it, the bot did not really
+        # see the message and the turn fails closed to the owner queue.
+        # ``between`` keeps the documented order: read → closed turn → reaction.
+        acknowledge = getattr(self._behavior, "acknowledge_silent_close", None)
+        if callable(acknowledge):
+
+            async def _close_turn() -> None:
+                await self._coordinator.transition(
+                    turn_id, TurnStatus.CLOSED_NO_REPLY
+                )
+
+            read_ok = bool((await acknowledge(ctx, between=_close_turn)).read)
+        else:
+            # Behavior doubles that predate the shared process: same order,
+            # assembled here.
+            mark_read = getattr(self._behavior, "mark_read", None)
+            read_ok = bool(await mark_read(ctx)) if callable(mark_read) else False
         if not read_ok:
             logger.info(
                 "silent_close_mark_read_failed",
@@ -3579,11 +3596,9 @@ class TurnOrchestrator:
                 turn_id=turn_id, turn_ctx=turn_ctx, decision=decision
             )
             return
-        await self._coordinator.transition(turn_id, TurnStatus.CLOSED_NO_REPLY)
-        # Visible half of the silence (2026-12-05): a reaction instead of a
-        # bare read receipt. Best-effort — a refused reaction never reopens or
-        # demotes a turn that was already closed.
-        await self._maybe_react_to_silent_close(ctx)
+        if not callable(acknowledge):
+            await self._coordinator.transition(turn_id, TurnStatus.CLOSED_NO_REPLY)
+            await self._maybe_react_to_silent_close(ctx)
         logger.info(
             "silent_close_done",
             extra={

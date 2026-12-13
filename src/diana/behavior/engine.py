@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -35,6 +36,7 @@ from diana.behavior.ports import (
     DeliveryProgressCallback,
     DeliveryResult,
     ProgressKind,
+    SilentCloseAck,
     TelegramActuatorPort,
     TelegramReactionPort,
     TransientSendError,
@@ -198,6 +200,41 @@ class BehaviorEngine:
                 "reaction_failed", extra={"chat_id": ctx.chat_id}
             )
             return False
+
+    async def acknowledge_silent_close(
+        self,
+        ctx: DeliveryContext,
+        *,
+        between: Callable[[], Awaitable[None]] | None = None,
+    ) -> SilentCloseAck:
+        """Mark the inbound message read, then leave the reaction (AGENTS §4.26).
+
+        The single "close without writing" process. Every path that closes a
+        turn silently — the automatic ``silent_close`` and the owner's "🤐
+        Cerrar sin responder" — goes through here, so the read receipt and the
+        reaction can never drift apart again (the manual path used to react
+        without ever marking the message read).
+
+        Read first, react only if the read succeeded: a reaction implies the
+        message was seen, so reacting after a refused read would recreate the
+        exact inconsistent state this method exists to prevent. Never raises,
+        never sends text, never decides anything.
+
+        ``between`` (optional) runs after a successful read and before the
+        reaction — the automatic lane uses it for the durable turn transition,
+        keeping the documented order read → closed turn → reaction. If it
+        raises, the reaction is skipped and the caller sees the exception.
+
+        Callers keep their own failure policy: the automatic lane fails closed
+        to the owner queue when ``read`` is False, while the manual close is
+        already the owner's explicit decision and only logs the miss.
+        """
+        read_ok = await self.mark_read(ctx)
+        if not read_ok:
+            return SilentCloseAck(read=False, reacted=False)
+        if between is not None:
+            await between()
+        return SilentCloseAck(read=True, reacted=await self.react(ctx))
 
     async def deliver(
         self,

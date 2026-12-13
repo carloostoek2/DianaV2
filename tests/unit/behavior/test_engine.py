@@ -1464,3 +1464,134 @@ async def test_react_is_bounded_by_its_timeout() -> None:
         chat_id=7, business_connection_id="bc-1", telegram_message_id=99
     )
     assert await engine.react(ctx) is False
+
+
+# ── 2026-12-13: proceso único de cierre sin responder (leído + reacción) ──
+
+
+@pytest.mark.asyncio
+async def test_acknowledge_silent_close_reads_first_then_reacts() -> None:
+    """El cierre sin responder marca leído ANTES de reaccionar (AGENTS §4.26)."""
+    sender = _RecordingReaction()
+    engine = _reaction_engine(sender)
+    ctx = DeliveryContext(
+        chat_id=7, business_connection_id="bc-1", telegram_message_id=99
+    )
+
+    ack = await engine.acknowledge_silent_close(ctx)
+
+    assert ack.read is True
+    assert ack.reacted is True
+    assert engine._actuator.read_count() == 1  # type: ignore[attr-defined]
+    assert engine._actuator.send_count() == 0  # type: ignore[attr-defined]
+    # Mismo mensaje: el leído y la reacción van al inbound del VIP.
+    read_call = engine._actuator.calls[0]  # type: ignore[attr-defined]
+    assert read_call["op"] == "read_business_message"
+    assert read_call["message_id"] == 99
+    assert sender.calls == [(7, 99)]
+
+
+@pytest.mark.asyncio
+async def test_acknowledge_silent_close_skips_reaction_when_read_is_refused() -> None:
+    """Si no se pudo marcar leído, no se reacciona (nunca media notificación)."""
+
+    class _ReadRefusingActuator(FakeTelegramActuator):
+        async def read_business_message(
+            self, chat_id, message_id, *, business_connection_id
+        ):
+            raise RuntimeError("telegram down")
+
+    sender = _RecordingReaction()
+    engine = BehaviorEngine(
+        _ReadRefusingActuator(),
+        InMemoryPendingDeliveryStore(),
+        clock=ImmediateClock(),
+        delay_policy=FixedDelayPolicy(),
+        turn_status=AlwaysLiveTurnStatusReader(),
+        reaction_sender=sender,  # type: ignore[arg-type]
+    )
+    ctx = DeliveryContext(
+        chat_id=7, business_connection_id="bc-1", telegram_message_id=99
+    )
+
+    ack = await engine.acknowledge_silent_close(ctx)
+
+    assert ack.read is False
+    assert ack.reacted is False
+    assert sender.calls == []
+
+
+@pytest.mark.asyncio
+async def test_acknowledge_silent_close_does_nothing_for_a_frozen_vip() -> None:
+    sender = _RecordingReaction()
+    engine = _reaction_engine(sender)
+    ctx = DeliveryContext(
+        chat_id=7,
+        business_connection_id="bc-1",
+        telegram_message_id=99,
+        is_frozen=True,
+    )
+
+    ack = await engine.acknowledge_silent_close(ctx)
+
+    assert ack.read is False
+    assert ack.reacted is False
+    assert engine._actuator.read_count() == 0  # type: ignore[attr-defined]
+    assert sender.calls == []
+
+
+@pytest.mark.asyncio
+async def test_acknowledge_silent_close_keeps_read_between_and_reaction_order() -> None:
+    """Orden documentado (§4.26): leído → cierre del turno → reacción."""
+    events: list[str] = []
+
+    class _OrderedActuator(FakeTelegramActuator):
+        async def read_business_message(
+            self, chat_id, message_id, *, business_connection_id
+        ):
+            events.append("read")
+            await super().read_business_message(
+                chat_id, message_id, business_connection_id=business_connection_id
+            )
+
+    class _OrderedReaction:
+        async def react(self, chat_id: int, message_id: int) -> None:
+            events.append("react")
+
+    engine = BehaviorEngine(
+        _OrderedActuator(),
+        InMemoryPendingDeliveryStore(),
+        clock=ImmediateClock(),
+        delay_policy=FixedDelayPolicy(),
+        turn_status=AlwaysLiveTurnStatusReader(),
+        reaction_sender=_OrderedReaction(),  # type: ignore[arg-type]
+    )
+    ctx = DeliveryContext(
+        chat_id=7, business_connection_id="bc-1", telegram_message_id=99
+    )
+
+    async def _close_turn() -> None:
+        events.append("closed")
+
+    ack = await engine.acknowledge_silent_close(ctx, between=_close_turn)
+
+    assert ack.read is True and ack.reacted is True
+    assert events == ["read", "closed", "react"]
+
+
+@pytest.mark.asyncio
+async def test_acknowledge_silent_close_skips_reaction_when_between_raises() -> None:
+    """Si el cierre del turno falla, no se reacciona y el error sale al llamador."""
+    sender = _RecordingReaction()
+    engine = _reaction_engine(sender)
+    ctx = DeliveryContext(
+        chat_id=7, business_connection_id="bc-1", telegram_message_id=99
+    )
+
+    async def _superseded() -> None:
+        raise RuntimeError("turn superseded")
+
+    with pytest.raises(RuntimeError):
+        await engine.acknowledge_silent_close(ctx, between=_superseded)
+
+    assert sender.calls == []
