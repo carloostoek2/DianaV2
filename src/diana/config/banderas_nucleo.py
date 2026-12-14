@@ -219,8 +219,9 @@ CATALOGO: tuple[BanderaNucleo, ...] = (
 #: Campos ``feature_*`` de ``Settings`` que NO son nucleo, cada uno con su motivo.
 FUERA_DEL_CATALOGO: Mapping[str, str] = {
     "feature_autonomous_mode": (
-        "Interruptor de seguridad (kill-switch L1 del envio autonomo). Apagado es su estado "
-        "correcto hasta que la dueña lo encienda."
+        "Interruptor de seguridad (kill-switch L1 del envio autonomo). Apagado detiene todo "
+        "envio autonomo por encima del control de Telegram; encendido habilita la ruta y el "
+        "panel de la dueña decide el dia a dia."
     ),
     "feature_calibration_enabled": (
         "Job que ajusta umbrales; es un interruptor de seguridad que espera a operaciones."

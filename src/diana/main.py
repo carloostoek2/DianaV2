@@ -16,6 +16,7 @@ from diana.composition import (
     AppContainer,
     build_app,
     load_forbidden_keywords,
+    load_general_autonomy,
     load_runtime_thresholds,
     run_app_pre_delay_recovery,
     run_app_startup_recovery,
@@ -66,6 +67,9 @@ async def async_main() -> None:
     settings = Settings()
     configure_logging(settings.log_level)
     app = build_app(settings)
+    # Interruptor de autonomía general (AGENTS §4.28): estado durable que la
+    # dueña cambia desde Telegram. Lee antes de aceptar turnos; si falla, apagado.
+    await load_general_autonomy(app)
     # Banderas nucleo apagadas: un resumen en el registro, el mismo en /health y, solo si hay
     # algo que revisar, un mensaje a la dueña. Aviso, nunca bloqueo del arranque.
     await avisar_banderas_nucleo(app)

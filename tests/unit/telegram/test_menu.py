@@ -634,6 +634,120 @@ def test_menu_autonomy_keyboard_and_actions() -> None:
     assert parsed_page.extra == "p2"
 
 
+def test_menu_autonomy_general_switch_rows() -> None:
+    """The general switch shows the action that matches its live state."""
+    from diana.telegram.keyboards import (
+        menu_autonomy_general_confirm_keyboard,
+        menu_autonomy_keyboard,
+    )
+
+    off_kb = menu_autonomy_keyboard(general_on=False)
+    data = [btn.callback_data for row in off_kb.inline_keyboard for btn in row]
+    assert "m:autonomia:general_on" in data
+    assert "m:autonomia:general_off" not in data
+
+    on_kb = menu_autonomy_keyboard(general_on=True)
+    data = [btn.callback_data for row in on_kb.inline_keyboard for btn in row]
+    assert "m:autonomia:general_off" in data
+    assert "m:autonomia:general_on" not in data
+
+    env_off_kb = menu_autonomy_keyboard(general_on=False, env_enabled=False)
+    data = [btn.callback_data for row in env_off_kb.inline_keyboard for btn in row]
+    assert "m:autonomia:general_info" in data
+    assert "m:autonomia:general_on" not in data
+    assert "m:autonomia:general_off" not in data
+
+    confirm_kb = menu_autonomy_general_confirm_keyboard()
+    data = [btn.callback_data for row in confirm_kb.inline_keyboard for btn in row]
+    assert "m:autonomia:general_on_confirm" in data
+    assert all(len(d.encode("utf-8")) <= 64 for d in data)
+
+
+@pytest.mark.asyncio
+async def test_autonomy_general_off_takes_effect_immediately() -> None:
+    """Tapping Apagar flips the switch and renders the panel without confirmation."""
+    from diana.application.autonomy_switch import AutonomySwitch
+    from diana.application.memory import InMemoryVipStore
+    from diana.telegram.keyboards import parse_menu_callback
+
+    class _Store:
+        value = {"activo": True}
+
+        async def get(self, key: str):
+            return self.value
+
+        async def set(self, key: str, value) -> None:
+            self.value = value
+
+    switch = AutonomySwitch(store=_Store(), env_master_on=True)
+    await switch.load()
+    vips = InMemoryVipStore()
+    await vips.add(123, display_name="VIP Test")
+    sessions = MenuSessionStore()
+    msg = _msg()
+
+    parsed = parse_menu_callback("m:autonomia:general_off")
+    assert parsed is not None
+    await _dispatch_action(
+        msg,
+        parsed=parsed,
+        actor_id=_OWNER_ID,
+        vips=vips,
+        autonomy_readiness=AsyncMock(),
+        admin_trace=None,
+        admin_metrics=None,
+        sandbox=None,
+        staging=None,
+        coordinator=None,
+        profile_admin=None,
+        sessions=sessions,
+        general_autonomy=switch,  # type: ignore[arg-type]
+    )
+
+    assert switch.is_active() is False
+    body = msg.edit_text.call_args[0][0]
+    assert "APAGADA" in body
+
+    parsed_on = parse_menu_callback("m:autonomia:general_on")
+    assert parsed_on is not None
+    await _dispatch_action(
+        msg,
+        parsed=parsed_on,
+        actor_id=_OWNER_ID,
+        vips=vips,
+        autonomy_readiness=AsyncMock(),
+        admin_trace=None,
+        admin_metrics=None,
+        sandbox=None,
+        staging=None,
+        coordinator=None,
+        profile_admin=None,
+        sessions=sessions,
+        general_autonomy=switch,  # type: ignore[arg-type]
+    )
+    assert switch.is_active() is False  # confirmation first
+    assert "¿Confirmas?" in msg.edit_text.call_args[0][0]
+
+    parsed_confirm = parse_menu_callback("m:autonomia:general_on_confirm")
+    assert parsed_confirm is not None
+    await _dispatch_action(
+        msg,
+        parsed=parsed_confirm,
+        actor_id=_OWNER_ID,
+        vips=vips,
+        autonomy_readiness=AsyncMock(),
+        admin_trace=None,
+        admin_metrics=None,
+        sandbox=None,
+        staging=None,
+        coordinator=None,
+        profile_admin=None,
+        sessions=sessions,
+        general_autonomy=switch,  # type: ignore[arg-type]
+    )
+    assert switch.is_active() is True
+
+
 @pytest.mark.asyncio
 async def test_config_toggle_activates_training_mode() -> None:
     """Toggle with current=False calls set_enabled(True) and shows ON."""

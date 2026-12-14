@@ -45,6 +45,7 @@ def _ams(
     notifier: FakeOwnerNotifier | None = None,
     thresholds: dict[str, float] | None = None,
     near_margin: float = 0.05,
+    autonomy_switch: object | None = None,
 ) -> tuple[AutonomousModeService, InMemoryVipStore, FakeOwnerNotifier]:
     store = vip_store or InMemoryVipStore()
     note = notifier or FakeOwnerNotifier()
@@ -55,8 +56,19 @@ def _ams(
         notifier=note,
         autonomous_thresholds=thresholds,
         near_margin=near_margin,
+        autonomy_switch=autonomy_switch,
     )
     return svc, store, note
+
+
+class _Switch:
+    def __init__(self, active: bool | Exception) -> None:
+        self._active = active
+
+    def is_active(self) -> bool:
+        if isinstance(self._active, Exception):
+            raise self._active
+        return self._active
 
 
 async def _seed_vip(
@@ -104,6 +116,41 @@ async def test_l1_on_supervised_vip_auto_send_true() -> None:
 async def test_l1_on_supervised_auto_send_false() -> None:
     svc, store, _ = _ams(feature=True, global_mode="supervised")
     vip = await _seed_vip(store, auto_send=False)
+    assert await svc.is_autonomous_enabled(vip.id) is False
+
+
+@pytest.mark.asyncio
+async def test_live_switch_off_blocks_global_and_per_vip() -> None:
+    """The owner's general switch is the master for everybody."""
+    svc, store, _ = _ams(
+        feature=True,
+        global_mode="autonomous",
+        autonomy_switch=_Switch(False),
+    )
+    vip = await _seed_vip(store, auto_send=True)
+    assert await svc.is_autonomous_enabled(vip.id) is False
+    assert await svc.is_autonomous_enabled(None) is False
+
+
+@pytest.mark.asyncio
+async def test_live_switch_on_keeps_l2_behavior() -> None:
+    svc, store, _ = _ams(
+        feature=True,
+        global_mode="supervised",
+        autonomy_switch=_Switch(True),
+    )
+    vip = await _seed_vip(store, auto_send=True)
+    assert await svc.is_autonomous_enabled(vip.id) is True
+
+
+@pytest.mark.asyncio
+async def test_live_switch_error_fails_closed() -> None:
+    svc, store, _ = _ams(
+        feature=True,
+        global_mode="autonomous",
+        autonomy_switch=_Switch(RuntimeError("db down")),
+    )
+    vip = await _seed_vip(store, auto_send=True)
     assert await svc.is_autonomous_enabled(vip.id) is False
 
 

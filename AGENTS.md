@@ -1202,6 +1202,37 @@ se pierde y el job de respaldo la clasifica como silencio, que no suma ni resta.
 
 ---
 
+4.28 Interruptor de autonomía general (interfaz de la dueña)
+
+```
+Dueña abre 🧭 Camino a la autonomía
+  → 🌍 Autonomía general: ENCENDIDA / APAGADA
+      ENCENDER → confirmación explícita → system_config['autonomia_general'].activo = true
+      APAGAR   → inmediato (sin confirmación) → activo = false
+  → El estado se lee en cada decisión (Decisor y AutonomousModeService), sin reinicio.
+  → APAGADO: ningún envío autónomo sale, tampoco para un VIP con auto_send;
+    todo pasa por la cola de aprobación de la dueña.
+  → ENCENDIDO: no activa VIPs por sí solo; habilita a los que la dueña ya
+    activó uno por uno (o a todos con GLOBAL_MODE=autonomous).
+  → Persistencia: sobrevive reinicios. Si el estado no se puede leer al
+    arrancar, se arranca APAGADO (fail-closed).
+```
+
+El botón vive en el panel 🧭, que ya está gobernado por
+`FEATURE_AUTONOMY_RECOMMENDATION_ENABLED`; con esa bandera apagada el panel no
+existe y el interruptor no se muestra.
+
+Invariantes: `FEATURE_AUTONOMOUS_MODE` sigue siendo el kill-switch de entorno
+por encima del panel (apagado allí no se puede encender desde Telegram); el
+sandbox, el canal de Atención y el carril fático de plantilla no dependen de
+este interruptor (el sandbox tiene su propia superficie de prueba, Atención
+nunca es autónoma y los saludos conservan `FEATURE_PHATIC_AUTO_SEND`); el
+interruptor no decide contenido ni toca umbrales: solo publica un booleano que
+las compuertas ya existentes leen; apagar surte efecto en memoria aunque falle
+la base, encender exige que el estado quede guardado.
+
+---
+
 4. Contratos críticos que ningún agente puede romper
 
 4.1 Decisor (orden de prioridades actualizado)

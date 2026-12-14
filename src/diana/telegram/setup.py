@@ -152,6 +152,9 @@ def build_dispatcher(
     # abierta. Sin servicio la compuerta queda inerte (comportamiento previo).
     horario: Any | None = None,
     feature_business_hours_enabled: bool = False,
+    # Interruptor de autonomía general (AGENTS §4.28): control de la dueña.
+    # Sin servicio, el panel no muestra el botón.
+    general_autonomy: Any | None = None,
 ) -> TelegramWiring:
     """Register F1 middleware order and thin routers."""
     dp = Dispatcher()
@@ -286,6 +289,7 @@ def build_dispatcher(
             history_seed=history_seed,
             backfill_queue=backfill_queue,
             ephemeral_event_service=ephemeral_event_service,
+            general_autonomy=general_autonomy,
         )
     )
     if link is not None:

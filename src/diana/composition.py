@@ -21,6 +21,7 @@ from diana.application.admin_shadow_service import AdminShadowService, ShadowThr
 from diana.application.admin_service import AdminService
 from diana.application.admin_trace_service import AdminTraceService
 from diana.application.autonomy_readiness_service import AutonomyReadinessService
+from diana.application.autonomy_switch import AutonomySwitch
 from diana.application.outcome_log_service import OutcomeLogService
 from diana.application.reaction_signal import ReactionSignalClassifier
 from diana.application.text_quality_heuristics import TextQualityScorer
@@ -439,6 +440,8 @@ class AppContainer:
     # Fila 4 (SPEC-AUTONOMIA-CALIBRACION): outcome ledger + readiness panel.
     outcome_log: OutcomeLogService | None = None
     autonomy_readiness: AutonomyReadinessService | None = None
+    # Interruptor de autonomía general (AGENTS §4.28): vivo en proceso, persistido.
+    general_autonomy: AutonomySwitch | None = None
     turn_outcome_repo: SqlTurnOutcomeLogRepo | None = None
     # Message history (C3 reaction job reads the VIP follow-up window).
     history: Any | None = None
@@ -516,6 +519,13 @@ def build_app(
     admin_trace = AdminTraceService(traces=traces, trace_ttl_days=settings.trace_ttl_days)
     vips = SqlVipStore(sf)
     config_store = SqlSystemConfigStore(sf)
+    # Interruptor de autonomía general (AGENTS §4.28): estado durable que la
+    # dueña cambia desde Telegram. El valor de entorno sigue siendo el
+    # kill-switch; ``load_general_autonomy`` carga el estado guardado al arrancar.
+    general_autonomy = AutonomySwitch(
+        store=config_store,
+        env_master_on=settings.feature_autonomous_mode,
+    )
     # Horario de atencion (AGENTS §4.27): ventana configurable desde el panel.
     # Bandera apagada ⇒ servicio inerte; el horario nace `activo=false` (24 h).
     from diana.application.horario_atencion import HorarioAtencionService
@@ -804,7 +814,9 @@ def build_app(
     # Defaults false → F2 parity; L3 send only when flag true and dims meet mins.
     decider = Decider(
         feature_gray_zone_enabled=feature_gray_zone_enabled,
-        feature_autonomous_mode=feature_autonomous_mode,
+        # Live master switch: the owner turns general autonomy on/off from
+        # Telegram without a restart; env flag remains the kill-switch.
+        feature_autonomous_mode=general_autonomy.is_active,
         feature_silent_close_enabled=feature_silent_close_enabled,
         runtime_thresholds=runtime_thresholds,
     )
@@ -866,6 +878,7 @@ def build_app(
         vip_store=vips,
         notifier=notifier,
         autonomous_thresholds=dict(DEFAULT_AUTONOMOUS_THRESHOLDS),
+        autonomy_switch=general_autonomy,
     )
 
     # F3 recontact — always construct; methods no-op when flag false.
@@ -1510,7 +1523,7 @@ def build_app(
         trust_budget=vip_trust_budget_repo,
         vips=vips,
         decider=shadow_decider,
-        autonomous_master_on=settings.feature_autonomous_mode,
+        autonomous_master_on=general_autonomy.is_active,
         thresholds=ShadowThresholds(
             trust_min=settings.trust_budget_threshold,
             classifier_confidence_min=settings.classifier_confidence_min,
@@ -1710,6 +1723,7 @@ def build_app(
         # Horario de atencion (AGENTS §4.27): lee system_config con cache corta.
         horario=horario_atencion,
         feature_business_hours_enabled=settings.feature_business_hours_enabled,
+        general_autonomy=general_autonomy,
         atencion_cycles=atencion_cycles,
         rate_limit_max_events=settings.rate_limit_max_events,
         rate_limit_window_s=settings.rate_limit_window_s,
@@ -1770,6 +1784,7 @@ def build_app(
         runtime_thresholds=runtime_thresholds,
         outcome_log=outcome_log,
         autonomy_readiness=autonomy_readiness,
+        general_autonomy=general_autonomy,
         turn_outcome_repo=turn_outcome_repo,
         history=history,
         persona_admin=persona_admin_service,
@@ -2013,6 +2028,27 @@ async def load_runtime_thresholds(app: AppContainer) -> None:
                 "(feature_phatic_autonomy off) — mechanics inert"
             )
         logger.info("trust_budget_thresholds_skipped", extra={"reason": reason})
+
+
+async def load_general_autonomy(app: AppContainer) -> bool:
+    """Hydrate the owner's general-autonomy switch at boot (AGENTS §4.28).
+
+    Missing key → the environment value (fresh install). Unreadable value or
+    DB error → OFF (fail-closed): no autonomous send until the owner re-enables
+    it. Never blocks boot.
+    """
+    switch = getattr(app, "general_autonomy", None)
+    if switch is None:
+        return False
+    active = await switch.load()
+    logger.info(
+        "general_autonomy_loaded",
+        extra={
+            "activo": active,
+            "env_enabled": switch.env_enabled,
+        },
+    )
+    return active
 
 
 async def run_app_startup_recovery(app: AppContainer) -> Any:

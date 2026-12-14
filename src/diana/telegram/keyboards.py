@@ -1400,9 +1400,40 @@ def menu_shadow_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def menu_autonomy_keyboard() -> InlineKeyboardMarkup:
-    """Fila 4 panel: global preparation, comparativas, per-VIP readiness."""
-    rows = [
+def menu_autonomy_keyboard(
+    *,
+    general_on: bool | None = None,
+    env_enabled: bool = True,
+) -> InlineKeyboardMarkup:
+    """Fila 4 panel: general switch, global preparation, comparativas, per-VIP.
+
+    ``general_on`` is the live general-autonomy state. ``None`` keeps the
+    previous layout (no switch row) for callers/tests that do not wire it.
+    """
+    rows: list[list[InlineKeyboardButton]] = []
+    if general_on is not None:
+        if not env_enabled:
+            rows.append([
+                InlineKeyboardButton(
+                    text="🔒 Autonomía general apagada por el sistema",
+                    callback_data=encode_menu("autonomia", "general_info"),
+                )
+            ])
+        elif general_on:
+            rows.append([
+                InlineKeyboardButton(
+                    text="🔴 Apagar autonomía general",
+                    callback_data=encode_menu("autonomia", "general_off"),
+                )
+            ])
+        else:
+            rows.append([
+                InlineKeyboardButton(
+                    text="🟢 Encender autonomía general",
+                    callback_data=encode_menu("autonomia", "general_on"),
+                )
+            ])
+    rows.extend([
         [
             InlineKeyboardButton(
                 text="📈 Preparación global",
@@ -1422,6 +1453,25 @@ def menu_autonomy_keyboard() -> InlineKeyboardMarkup:
             )
         ],
         _menu_back_row(),
+    ])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def menu_autonomy_general_confirm_keyboard() -> InlineKeyboardMarkup:
+    """Confirmation for turning the general autonomy switch ON."""
+    rows = [
+        [
+            InlineKeyboardButton(
+                text="✅ Sí, encender",
+                callback_data=encode_menu("autonomia", "general_on_confirm"),
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="Cancelar",
+                callback_data=encode_menu("autonomia"),
+            )
+        ],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

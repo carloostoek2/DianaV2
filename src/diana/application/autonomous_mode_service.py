@@ -1,8 +1,13 @@
 """AutonomousModeService — L2 enablement gate + near-threshold owner notify.
 
-L1: settings.feature_autonomous_mode (master kill-switch).
+L1: settings.feature_autonomous_mode (environment kill-switch) AND the live
+    general-autonomy switch the owner toggles from Telegram.
 L2: L1 AND (global_mode == "autonomous" OR vip.auto_send).
 L3: Decider thresholds → action "send" (consumed by TurnOrchestrator).
+
+L1 off means no autonomous send at all, including VIPs with ``auto_send``:
+the owner's general switch is the master for everybody. A broken switch read
+counts as OFF (fail-closed).
 
 Does not re-decide evaluation dims, call LLMs, or deliver messages.
 """
@@ -13,7 +18,7 @@ import logging
 from collections.abc import Mapping
 from uuid import UUID
 
-from diana.application.ports import OwnerNotifierPort, VipStore
+from diana.application.ports import AutonomySwitchPort, OwnerNotifierPort, VipStore
 from diana.cognitive.models import Decision, EvaluationProfile
 from diana.cognitive.thresholds import DEFAULT_AUTONOMOUS_THRESHOLDS
 
@@ -38,8 +43,10 @@ class AutonomousModeService:
         notifier: OwnerNotifierPort,
         autonomous_thresholds: Mapping[str, float] | None = None,
         near_margin: float = 0.05,
+        autonomy_switch: AutonomySwitchPort | None = None,
     ) -> None:
         self._feature_autonomous_mode = feature_autonomous_mode
+        self._autonomy_switch = autonomy_switch
         self._global_mode = global_mode
         self._vip_store = vip_store
         self._notifier = notifier
@@ -49,6 +56,18 @@ class AutonomousModeService:
         self._mins = mins
         self._near_margin = near_margin
 
+    def _master_on(self) -> bool:
+        """Environment kill-switch AND the live owner switch (fail-closed)."""
+        if not self._feature_autonomous_mode:
+            return False
+        if self._autonomy_switch is None:
+            return True
+        try:
+            return bool(self._autonomy_switch.is_active())
+        except Exception:
+            logger.exception("autonomy_switch_read_failed")
+            return False
+
     async def is_autonomous_enabled(self, vip_id: UUID | None = None) -> bool:
         """Return True iff L1 is on and global autonomous OR vip.auto_send.
 
@@ -56,7 +75,7 @@ class AutonomousModeService:
         global autonomous mode: the None-guard must run before the global
         early-return so atencion (``vip_id=None``) always demotes to supervised.
         """
-        if not self._feature_autonomous_mode:
+        if not self._master_on():
             return False
         if vip_id is None:
             return False

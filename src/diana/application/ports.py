@@ -1404,6 +1404,17 @@ class PromoExecutionStore(Protocol):
         ...
 
 
+@runtime_checkable
+class AutonomySwitchPort(Protocol):
+    """Live general-autonomy switch consumed by the autonomous send gate.
+
+    ``is_active()`` must be cheap and side-effect free: it is read on every
+    decision. A provider that raises counts as OFF (fail-closed).
+    """
+
+    def is_active(self) -> bool: ...
+
+
 # --- F5 VIP memory profile (backfill writer DTO) -----------------------------
 
 # Fix round (F6/L3): the visibility gate depends on `status` — the domain is
@@ -1443,6 +1454,7 @@ class MemoryInsert:
 
 __all__ = [
     "ApprovalRecord",
+    "AutonomySwitchPort",
     "BackfillJobRecord",
     "BehaviorCanceller",
     "BehaviorDeliverer",

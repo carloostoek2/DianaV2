@@ -428,6 +428,28 @@ def test_flag_off_never_send_even_with_high_dims() -> None:
         assert d_explicit.action == "approve"
 
 
+def test_live_switch_callable_on_keeps_send() -> None:
+    decider = Decider(feature_autonomous_mode=lambda: True)
+    decision = decider.decide(_high_profile(), _comprehension(risk="bajo"))
+    assert decision.action == "send"
+
+
+def test_live_switch_callable_off_falls_back_to_approve() -> None:
+    decider = Decider(feature_autonomous_mode=lambda: False)
+    decision = decider.decide(_high_profile(), _comprehension(risk="bajo"))
+    assert decision.action == "approve"
+    assert decision.reason == "ok_for_human_review"
+
+
+def test_live_switch_callable_failure_fails_closed() -> None:
+    def _boom() -> bool:
+        raise RuntimeError("db down")
+
+    decider = Decider(feature_autonomous_mode=_boom)
+    decision = decider.decide(_high_profile(), _comprehension(risk="bajo"))
+    assert decision.action == "approve"
+
+
 def test_autonomous_send_when_flag_and_all_mins_met() -> None:
     decider = Decider(feature_autonomous_mode=True)
     decision = decider.decide(

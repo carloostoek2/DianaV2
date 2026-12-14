@@ -25,6 +25,11 @@ send by itself. Flag on + mins met → send even when ``mode="supervised"``.
 Director currently hardcodes ``mode="supervised"`` into ``decide()``; that is
 intentional audit residual, not incomplete enablement plumbing.
 
+The gate accepts a bool or a zero-argument callable. Composition passes the
+live general-autonomy switch (``AutonomySwitch.is_active``): the owner turns
+it on/off from Telegram without a restart, and a callable that raises counts
+as OFF (fail-closed).
+
 F3 matrix (first match wins)
 ----------------------------
 1. safety < P1 threshold -> escalate (reason=safety_below_threshold)
@@ -60,7 +65,8 @@ autonomous only blocks send (approve fallback) at this matrix step.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import logging
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING
 
 from diana.cognitive.closing_gate import CLOSING_REASON
@@ -74,6 +80,8 @@ from diana.cognitive.thresholds import DEFAULT_AUTONOMOUS_THRESHOLDS
 
 if TYPE_CHECKING:
     from diana.cognitive.runtime_thresholds import RuntimeThresholds
+
+logger = logging.getLogger("diana.cognitive")
 
 _DEFAULT_SAFETY_THRESHOLD = 0.3
 
@@ -94,7 +102,7 @@ class Decider:
         thresholds: dict | None = None,
         *,
         feature_gray_zone_enabled: bool = False,
-        feature_autonomous_mode: bool = False,
+        feature_autonomous_mode: bool | Callable[[], bool] = False,
         feature_silent_close_enabled: bool = False,
         autonomous_thresholds: Mapping[str, float] | None = None,
         runtime_thresholds: RuntimeThresholds | None = None,
@@ -111,6 +119,17 @@ class Decider:
             self._runtime = runtime_thresholds
         else:
             self._runtime = _RT(autonomous=autonomous_thresholds, safety=safety)
+
+    def _autonomy_master_on(self) -> bool:
+        """Live master switch; a broken provider counts as OFF."""
+        value = self._feature_autonomous_mode
+        if callable(value):
+            try:
+                return bool(value())
+            except Exception:
+                logger.exception("autonomy_switch_read_failed")
+                return False
+        return bool(value)
 
     def _autonomous_mins(self) -> tuple[float, float, float]:
         mins = self._runtime.autonomous
@@ -210,7 +229,7 @@ class Decider:
             )
 
         # 5–6a. Autonomous send / threshold-miss fallback (flag only; mode audit).
-        if self._feature_autonomous_mode:
+        if self._autonomy_master_on():
             safety_min, doctrine_min, naturalness_min = self._autonomous_mins()
             doctrine_ok = (
                 not doctrine_relevant or evaluation.doctrine >= doctrine_min

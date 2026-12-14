@@ -19,7 +19,7 @@ from uuid import UUID
 
 from aiogram import Bot, Router
 from aiogram.filters import Command, Filter
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from diana.application.admin_metrics_service import AdminMetricsService
 from diana.application.admin_shadow_service import AdminShadowService
@@ -28,6 +28,7 @@ from diana.application.autonomy_readiness_service import (
     VIPS_PER_PAGE,
     AutonomyReadinessService,
 )
+from diana.application.autonomy_switch import AutonomySwitch
 from diana.application.ephemeral_event_service import EphemeralEventService
 from diana.application.persona_admin_service import PersonaAdminService
 from diana.application.ports import (
@@ -68,6 +69,7 @@ from diana.telegram.keyboards import (
     MenuCallback,
     encode_menu,
     encode_menu_vip,
+    menu_autonomy_general_confirm_keyboard,
     menu_autonomy_keyboard,
     menu_autonomy_vip_keyboard,
     menu_back_keyboard,
@@ -544,6 +546,56 @@ def _is_vip_paused(vip) -> bool:
     return paused > datetime.now(UTC)
 
 
+async def _autonomy_status_block(
+    general_autonomy: AutonomySwitch | None,
+    vips: VipStore,
+) -> str:
+    """Owner-facing status of the general autonomy switch (empty when unwired)."""
+    if general_autonomy is None:
+        return ""
+    if not general_autonomy.env_enabled:
+        return (
+            "🌍 Autonomía general: APAGADA por la configuración del sistema.\n"
+            "   No se puede encender desde este panel."
+        )
+    activated = 0
+    try:
+        records = await vips.list_active()
+        activated = sum(1 for record in records if getattr(record, "auto_send", False))
+    except Exception:
+        logger.exception("autonomy_status_vip_count_failed")
+    if general_autonomy.is_active():
+        return (
+            "🌍 Autonomía general: ENCENDIDA\n"
+            f"   {activated} VIP pueden recibir respuesta sola; el resto pasa "
+            "por tu cola.\n"
+            "   Cada envío sigue sujeto a los controles de seguridad de Diana."
+        )
+    return (
+        "🌍 Autonomía general: APAGADA\n"
+        "   Diana no envía respuestas sola: todo pasa por tu cola de aprobación.\n"
+        "   Los saludos breves de plantilla siguen su propio interruptor.\n"
+        f"   {activated} VIP quedan activados y esperan a que la enciendas."
+    )
+
+
+def _with_status(status: str, body: str) -> str:
+    """Prepend the switch status to a panel body."""
+    return f"{status}\n\n{body}" if status else body
+
+
+def _autonomy_keyboard(
+    general_autonomy: AutonomySwitch | None,
+) -> InlineKeyboardMarkup:
+    """Panel keyboard with the live general-switch row (legacy layout if None)."""
+    if general_autonomy is None:
+        return menu_autonomy_keyboard()
+    return menu_autonomy_keyboard(
+        general_on=general_autonomy.is_active(),
+        env_enabled=general_autonomy.env_enabled,
+    )
+
+
 # ---------------------------------------------------------------------------
 # build_menu_router
 # ---------------------------------------------------------------------------
@@ -576,6 +628,9 @@ def build_menu_router(
     # Horario de atencion (AGENTS §4.27): servicio con lectura/escritura del
     # ajuste. None = seccion no disponible.
     horario: Any | None = None,
+    # Interruptor de autonomía general (AGENTS §4.28): control de la dueña,
+    # persistido en system_config. None = el panel no muestra el botón.
+    general_autonomy: AutonomySwitch | None = None,
 ) -> Router:
     """Build the router serving /start, /menu, m:* callbacks, and menu-session text."""
     router = Router(name="menu")
@@ -706,7 +761,12 @@ def build_menu_router(
                 text = MENU_CATEGORY_TEXT.get(parsed.category)
                 if text is None:
                     return
-                await _show(msg, text, menu_autonomy_keyboard())
+                status = await _autonomy_status_block(general_autonomy, vips)
+                await _show(
+                    msg,
+                    _with_status(status, text),
+                    _autonomy_keyboard(general_autonomy),
+                )
                 return
 
             build_kb = _CATEGORY_KEYBOARDS.get(parsed.category)
@@ -740,6 +800,7 @@ def build_menu_router(
             backfill_queue=backfill_queue,
             ephemeral_event_service=ephemeral_event_service,
             horario=horario,
+            general_autonomy=general_autonomy,
         )
         if result == "confirm_expired":
             # A3-style late alert: the early empty answer already cleared the
@@ -1062,6 +1123,7 @@ async def _dispatch_action(
     backfill_queue: object | None = None,
     ephemeral_event_service: EphemeralEventService | None = None,
     horario: Any | None = None,
+    general_autonomy: AutonomySwitch | None = None,
 ) -> None:
     category = parsed.category
     action = parsed.action
@@ -1118,10 +1180,92 @@ async def _dispatch_action(
                 menu_back_keyboard(encode_menu("root")),
             )
             return
+
+        # -- interruptor general (AGENTS §4.28) -------------------------
+        if action == "general_info":
+            await _show(
+                message,
+                "🔒 La autonomía general está apagada desde la configuración "
+                "del servidor.\n\nPara controlarla desde aquí, primero hay que "
+                "habilitarla en la configuración del sistema.",
+                menu_autonomy_keyboard(general_on=False, env_enabled=False),
+            )
+            return
+        if action == "general_on":
+            if general_autonomy is None:
+                await _show(
+                    message,
+                    "El interruptor de autonomía general no está disponible.",
+                    menu_back_keyboard(encode_menu("autonomia")),
+                )
+                return
+            status = await _autonomy_status_block(general_autonomy, vips)
+            if not general_autonomy.env_enabled:
+                await _show(message, status, _autonomy_keyboard(general_autonomy))
+                return
+            if general_autonomy.is_active():
+                await _show(
+                    message,
+                    _with_status(status, "La autonomía general ya está encendida."),
+                    _autonomy_keyboard(general_autonomy),
+                )
+                return
+            # Turning autonomy on is consequential: ask for explicit confirmation.
+            sessions.record_confirmation(actor_id)
+            await _show(
+                message,
+                _with_status(
+                    status,
+                    "Vas a encender la autonomía general.\n\n"
+                    "Diana podrá enviar respuestas sola a los VIP que ya "
+                    "activaste. Cada envío sigue pasando por sus controles de "
+                    "seguridad.\n\n¿Confirmas?",
+                ),
+                menu_autonomy_general_confirm_keyboard(),
+            )
+            return
+        if action == "general_on_confirm":
+            if general_autonomy is None:
+                await _show(
+                    message,
+                    "El interruptor de autonomía general no está disponible.",
+                    menu_back_keyboard(encode_menu("autonomia")),
+                )
+                return
+            if not sessions.consume_confirmation(actor_id):
+                return "confirm_expired"
+            _ok, text = await general_autonomy.set_active(True)
+            status = await _autonomy_status_block(general_autonomy, vips)
+            await _show(
+                message,
+                _with_status(status, text),
+                _autonomy_keyboard(general_autonomy),
+            )
+            return
+        if action == "general_off":
+            if general_autonomy is None:
+                await _show(
+                    message,
+                    "El interruptor de autonomía general no está disponible.",
+                    menu_back_keyboard(encode_menu("autonomia")),
+                )
+                return
+            _ok, text = await general_autonomy.set_active(False)
+            status = await _autonomy_status_block(general_autonomy, vips)
+            await _show(
+                message,
+                _with_status(status, text),
+                _autonomy_keyboard(general_autonomy),
+            )
+            return
+
         try:
+            status = await _autonomy_status_block(general_autonomy, vips)
             if action in ("global", "comparativas", "vips"):
                 if action == "global":
-                    body = await autonomy_readiness.render_global()
+                    body = _with_status(
+                        status, await autonomy_readiness.render_global()
+                    )
                 elif action == "comparativas":
                     body = await autonomy_readiness.render_comparativas()
                 else:
@@ -1159,7 +1303,7 @@ async def _dispatch_action(
                         ),
                     )
                     return
-                await _show(message, body, menu_autonomy_keyboard())
+                await _show(message, body, _autonomy_keyboard(general_autonomy))
                 return
             if action in ("activate", "deactivate"):
                 user_id_raw = parsed.extra
@@ -1179,7 +1323,11 @@ async def _dispatch_action(
                     ok, text = await autonomy_readiness.activate(vip.id)
                 else:
                     ok, text = await autonomy_readiness.deactivate(vip.id)
-                await _show(message, text, menu_autonomy_keyboard())
+                await _show(
+                    message,
+                    _with_status(status, text),
+                    _autonomy_keyboard(general_autonomy),
+                )
                 return
         except Exception:
             logger.exception("autonomy_menu_render_failed")

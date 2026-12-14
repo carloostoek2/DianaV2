@@ -19,6 +19,7 @@ Views (all Spanish):
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Protocol
@@ -120,7 +121,7 @@ class AdminShadowService:
         vips: VipNameReader,
         thresholds: ShadowThresholds | None = None,
         decider: Any | None = None,
-        autonomous_master_on: bool = False,
+        autonomous_master_on: bool | Callable[[], bool] = False,
     ) -> None:
         self._turn_categories = turn_categories
         self._trust_budget = trust_budget
@@ -128,6 +129,17 @@ class AdminShadowService:
         self._thresholds = thresholds or ShadowThresholds()
         self._decider = decider
         self._autonomous_master_on = autonomous_master_on
+
+    def _master_on(self) -> bool:
+        """Live master state; a broken provider counts as OFF."""
+        value = self._autonomous_master_on
+        if callable(value):
+            try:
+                return bool(value())
+            except Exception:
+                logger.exception("autonomy_switch_read_failed")
+                return False
+        return bool(value)
 
     async def render_summary(self) -> str:
         """Global view: totals, 7-day trend and thresholds."""
@@ -399,7 +411,7 @@ class AdminShadowService:
                 f"   Confianza {trust:.2f} vs {trust_min:.2f}: {mark} "
                 "(así se va abriendo la autonomía por VIP)"
             )
-        if self._autonomous_master_on:
+        if self._master_on():
             note = (
                 "   Nota: el interruptor maestro está encendido — solo los VIP "
                 "activados en 🧭 Camino a la autonomía envían solos."
