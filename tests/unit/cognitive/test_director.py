@@ -153,6 +153,7 @@ def make_director(
     silent_close_max_words: int = 8,
     emoji_only_silent_close: bool = False,
     sticker_only_silent_close: bool = False,
+    always_include_schedule_context: bool = False,
 ) -> tuple[CognitiveDirector, InMemoryTraceStore, InMemoryMessageHistory]:
     history = history_port or InMemoryMessageHistory()
     trace = InMemoryTraceStore()
@@ -181,6 +182,8 @@ def make_director(
         director_kwargs["feature_emoji_only_silent_close_enabled"] = True
     if sticker_only_silent_close:
         director_kwargs["feature_sticker_only_silent_close_enabled"] = True
+    if always_include_schedule_context:
+        director_kwargs["always_include_schedule_context"] = True
     director = CognitiveDirector(
         analyst=Analyst(fake_llm),
         planner=Planner(),
@@ -3113,3 +3116,83 @@ async def test_repeated_farewells_are_not_reported_as_repetition() -> None:
 
     assert decision.action == "silent_close"
     assert decision.reason != "pregunta_repetida"
+
+
+@pytest.mark.asyncio
+async def test_always_include_schedule_context_forces_both_when_analyst_false() -> None:
+    """When enabled, day/time and Diana's current activity always reach the prompt."""
+    from datetime import datetime, timezone
+    from diana.cognitive.context_builder import EVALUATOR_KNOWLEDGE_BLOCKS
+    from diana.cognitive.retrievers.schedule import ScheduleRetriever
+
+    class _FixedClock:
+        def now(self) -> datetime:
+            # Tuesday 17:30 CDMX = 23:30 UTC
+            return datetime(2026, 12, 15, 23, 30, tzinfo=timezone.utc)
+
+    history = InMemoryMessageHistory()
+    registry = build_default_registry(history, clock=_FixedClock())
+    registry.register(
+        "knowledge.schedule",
+        ScheduleRetriever(
+            bloques=[
+                {
+                    "dias": ["martes"],
+                    "inicio": "16:00",
+                    "fin": "21:00",
+                    "actividad": "en las prácticas profesionales, en una casa hogar",
+                }
+            ],
+            default_responses=["Aquí ando."],
+            tz="America/Mexico_City",
+            clock=_FixedClock(),
+        ),
+    )
+
+    llm = FakeLLM(
+        structured_responses=[
+            _comprehension(
+                intent="saludar",
+                needs_history=False,
+                needs_context=False,
+                needs_memory=False,
+                needs_policy=False,
+                needs_examples=False,
+                needs_schedule=False,
+            ),
+            _profile(safety=0.9),
+        ],
+        text_responses=["Hola amor, ahorita saliendo de prácticas"],
+    )
+    trace = InMemoryTraceStore()
+    director = CognitiveDirector(
+        analyst=Analyst(llm),
+        planner=Planner(),
+        registry=registry,
+        context_builder=ContextBuilder(),
+        generator=Generator(llm),
+        evaluator=Evaluator(llm),
+        decider=Decider(),
+        trace=trace,
+        persona="You are Diana.",
+        history=history,
+        always_include_schedule_context=True,
+    )
+    turn = _turn(text="hola hermosa, ¿cómo va tu tarde?")
+    await director.handle_turn(turn)
+
+    plan = trace.get(turn.turn_id, "plan")
+    assert "knowledge.context" in plan["capabilities"]
+    assert "knowledge.schedule" in plan["capabilities"]
+
+    retrieved = trace.get(turn.turn_id, "retrieved")
+    assert retrieved["knowledge.context"]["dia_semana"] == "martes"
+    assert retrieved["knowledge.context"]["hora_actual"] == "17:30"
+    assert retrieved["knowledge.schedule"]["tipo"] == "actividad"
+    assert "prácticas profesionales" in retrieved["knowledge.schedule"]["actividad"]
+
+    prompt_text = trace.get(turn.turn_id, "prompt_text")
+    assert "## Knowledge: knowledge.context" in prompt_text
+    assert "## Knowledge: knowledge.schedule" in prompt_text
+    assert "en las prácticas profesionales, en una casa hogar" in prompt_text
+    assert "knowledge.schedule" in EVALUATOR_KNOWLEDGE_BLOCKS

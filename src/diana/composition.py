@@ -1317,6 +1317,9 @@ def build_app(
         force_profile_when_notes=settings.feature_force_profile_when_notes,
         profiles_repo=profiles_repo,
         feature_persona_operacion_enabled=settings.feature_persona_operacion_enabled,
+        always_include_schedule_context=(
+            settings.feature_always_schedule_context_enabled
+        ),
         persona_semantic_shadow=persona_semantic_shadow,
         # AGENTS §4.26: deterministic closing gate (farewell / bare ack).
         feature_silent_close_enabled=feature_silent_close_enabled,

@@ -244,6 +244,10 @@ FUERA_DEL_CATALOGO: Mapping[str, str] = {
         "Regla interna del pipeline; su efecto se ve en el borrador, no en una capacidad del "
         "negocio que se pierda."
     ),
+    "feature_always_schedule_context_enabled": (
+        "Regla interna del pipeline; fuerza que el día, la hora y la actividad actual de Diana "
+        "lleguen siempre en cada turno aunque no se pregunte de forma directa."
+    ),
     "feature_persona_semantic_shadow": "Solo mide (shadow): no cambia lo que recibe el VIP.",
     "feature_emotional_detector_enabled": "Solo mide (shadow): no cambia lo que recibe el VIP.",
     "feature_profile_synthesis_enabled": "Solo mide (shadow): no cambia lo que recibe el VIP.",

@@ -47,6 +47,9 @@ EVALUATOR_KNOWLEDGE_BLOCKS: frozenset[str] = frozenset(
         # Operación (alias-triggered business facts: channel / admin-bot names)
         # so precision does not flag e.g. "Lucien" as invented.
         "knowledge.operacion",
+        # Schedule (current activity + day/time from the owner's fixed agenda)
+        # so precision/consistency do not flag Diana's current activity as invented.
+        "knowledge.schedule",
     }
 )
 

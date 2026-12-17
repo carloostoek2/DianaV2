@@ -136,6 +136,10 @@ class Settings(BaseSettings):
     # Prod-intent ON; kill-switch via env/config. Facts/síntesis alone do NOT
     # trigger. vip_id None → no force (BR-15).
     feature_force_profile_when_notes: bool = True
+    # Always include knowledge.context (día/hora) + knowledge.schedule (actividad
+    # actual de Diana) in every turn so the bot always knows what Diana is doing
+    # right now alongside day and time, even when the VIP asks indirectly.
+    feature_always_schedule_context_enabled: bool = False
 
     # F3 feature flag static defaults (runtime DB merge is a later item).
     feature_autonomous_mode: bool = False

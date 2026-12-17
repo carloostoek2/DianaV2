@@ -279,6 +279,11 @@ class CognitiveDirector:
         # burst — there is no text to answer and the model cannot see the
         # sticker. Injected bool; False keeps the pre-feature behavior.
         feature_sticker_only_silent_close_enabled: bool = False,
+        # FEATURE_ALWAYS_SCHEDULE_CONTEXT_ENABLED: when True, OR
+        # needs_context=True and needs_schedule=True on every turn so day,
+        # time, and Diana's current activity always reach the Generator.
+        # Injected bool; False keeps pre-feature behavior byte-identical.
+        always_include_schedule_context: bool = False,
     ) -> None:
         self._analyst = analyst
         self._planner = planner
@@ -322,6 +327,7 @@ class CognitiveDirector:
         self._feature_persona_operacion_enabled = bool(
             feature_persona_operacion_enabled
         )
+        self._always_include_schedule_context = bool(always_include_schedule_context)
         self._persona_semantic_shadow = persona_semantic_shadow
 
     async def _resolve_persona(
@@ -486,6 +492,12 @@ class CognitiveDirector:
         comprehension, operacion_hits = await self._maybe_force_operacion(
             turn, comprehension
         )
+        if self._always_include_schedule_context and (
+            not comprehension.needs_context or not comprehension.needs_schedule
+        ):
+            comprehension = comprehension.model_copy(
+                update={"needs_context": True, "needs_schedule": True}
+            )
         # AGENTS §4.26: deterministic closing gate (no LLM). Sets the
         # Director-only flag the Decider turns into ``silent_close``; stored
         # with the comprehension so the shadow re-decision sees the same fact.
