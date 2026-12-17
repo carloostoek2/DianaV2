@@ -78,8 +78,12 @@ class RecontactService:
         history: MessageHistoryWriter | None = None,
         sandbox: object | None = None,
         personalizer: object | None = None,
+        linked_accounts: object | None = None,
     ) -> None:
         self._enabled = feature_recontact_enabled
+        # Cuentas vinculadas: una persona con varias cuentas se recontacta una
+        # sola vez, por su cuenta principal, contando su actividad en todas.
+        self._linked = linked_accounts
         self._schedules = schedules
         self._vips = vips
         self._config = config
@@ -103,6 +107,7 @@ class RecontactService:
     async def schedule_recontact(self, vip_id: UUID) -> RecontactScheduleRecord | None:
         if not self._enabled:
             return None
+        vip_id = await self._person_vip_id(vip_id)
         days, _templates, _personalize = await self._load_config()
         now = self._clock.now()
         next_at = now + timedelta(days=days)
@@ -118,14 +123,30 @@ class RecontactService:
     async def cancel_recontact(self, vip_id: UUID) -> bool:
         if not self._enabled:
             return False
+        vip_id = await self._person_vip_id(vip_id)
         ok = await self._schedules.cancel_pending(vip_id)
         if ok:
             logger.info("recontact_cancelled", extra={"vip_id": str(vip_id)})
         return ok
 
+    async def _person_vip_id(self, vip_id: UUID) -> UUID:
+        """Primary account of the person (``vip_id`` itself when not linked)."""
+        if self._linked is None:
+            return vip_id
+        try:
+            return await self._linked.primary_vip_id(vip_id)  # type: ignore[attr-defined]
+        except Exception:
+            logger.exception("recontact_linked_lookup_failed", extra={"vip_id": str(vip_id)})
+            return vip_id
+
     async def is_blocked(self, vip_id: UUID) -> bool:
         if not self._enabled:
             return False
+
+        # A linked secondary account is never recontacted on its own: the
+        # person is recontacted once, through the primary account.
+        if await self._person_vip_id(vip_id) != vip_id:
+            return True
 
         vip = await self._vips.get_by_id(vip_id)
         if vip is None or not vip.is_active:
@@ -137,8 +158,16 @@ class RecontactService:
         if vip.frozen_until is not None and _as_aware(vip.frozen_until, now) > now:
             return True
 
+        person_ids = {vip_id}
+        if self._linked is not None:
+            try:
+                group = await self._linked.group_for_vip(vip_id)  # type: ignore[attr-defined]
+            except Exception:
+                group = None
+            if group is not None:
+                person_ids.update(group.vip_ids)
         open_approvals = await self._approvals.list_open()
-        if any(a.vip_id == vip_id for a in open_approvals):
+        if any(a.vip_id in person_ids for a in open_approvals):
             return True
 
         if self._has_open_gray_zone is not None:

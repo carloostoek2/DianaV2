@@ -555,6 +555,41 @@ def build_app(
     notifier = AiogramOwnerNotifier(
         bot_inst, owner_telegram_id=settings.owner_telegram_id
     )
+    # Cuentas vinculadas (FEATURE_LINKED_ACCOUNTS_ENABLED, migración 039): la
+    # dueña declara que dos cuentas VIP son la misma persona. El resolver es
+    # fail-open (sin vínculo legible = cuenta aislada, comportamiento previo).
+    from diana.application.linked_accounts import (
+        LinkedAccountResolver,
+        LinkedHistoryPort,
+        LinkedMemoryRepo,
+        LinkedPrimaryFirstReader,
+        VipLinkService,
+    )
+    from diana.infrastructure.db.repositories.vip_links import SqlVipLinksRepo
+
+    vip_links_repo = SqlVipLinksRepo(sf)
+    linked_accounts = LinkedAccountResolver(
+        vip_links_repo, enabled=settings.feature_linked_accounts_enabled
+    )
+    vip_link_service = (
+        VipLinkService(
+            store=vip_links_repo,
+            vips=vips,
+            resolver=linked_accounts,
+            enabled=True,
+        )
+        if settings.feature_linked_accounts_enabled
+        else None
+    )
+    if settings.feature_linked_accounts_enabled:
+        notifier.set_linked_label_resolver(linked_accounts.owner_label)
+    # Person-level history: only for the cognitive reads (Analyst window +
+    # knowledge.history/context). Orchestrator/bursts/delivery stay per chat.
+    cognitive_history = (
+        LinkedHistoryPort(history, linked_accounts)
+        if settings.feature_linked_accounts_enabled
+        else history
+    )
     # Visión de media (FEATURE_IMAGE_VISION_ENABLED / FEATURE_VIDEO_VISION_ENABLED):
     # filtro local de privacidad (OCR sobre la foto, OCR sobre fotogramas del
     # video) + descripción con Gemini. Se arma SIEMPRE: la bandera gobierna el
@@ -935,6 +970,9 @@ def build_app(
         history=history,
         sandbox=sandbox,
         personalizer=recontact_personalizer,
+        linked_accounts=(
+            linked_accounts if settings.feature_linked_accounts_enabled else None
+        ),
     )
 
     from diana.application.approval_ui import ApprovalDraftVoider
@@ -1079,14 +1117,26 @@ def build_app(
     effective_context_repo = (
         contexts_repo if settings.feature_context_enabled else None
     )
+    if settings.feature_linked_accounts_enabled and effective_memory_repo is not None:
+        effective_memory_repo = LinkedMemoryRepo(  # type: ignore[assignment]
+            effective_memory_repo, linked_accounts
+        )
     registry = build_default_registry(
-        history,
+        cognitive_history,
         memory_repo=effective_memory_repo,
         context_repo=effective_context_repo,
         policy_repo=policies_repo,
         examples_repo=examples_repo,
-        profile_repo=profiles_repo,
-        profile_synthesis_repo=vip_profile_repo,
+        profile_repo=profiles_repo
+        if not settings.feature_linked_accounts_enabled
+        else LinkedPrimaryFirstReader(
+            profiles_repo, linked_accounts, method="get_by_vip_id"
+        ),
+        profile_synthesis_repo=vip_profile_repo
+        if not settings.feature_linked_accounts_enabled
+        else LinkedPrimaryFirstReader(
+            vip_profile_repo, linked_accounts, method="get_by_vip"
+        ),
         embedding_service=embedding_svc,
         persona_facts=catalog["persona_facts"],
         voice_patterns=catalog["voice_patterns"],
@@ -1238,8 +1288,9 @@ def build_app(
         trace=traces,
         persona=str(voz["persona"]),
         style_rules=list(voz["reglas_estilo"]),
-        # Same history port as registry — Analyst window is chat-scoped only (R1).
-        history=history,
+        # Same history port as registry — Analyst window is chat-scoped (R1),
+        # widened to the person's linked accounts only when the owner linked them.
+        history=cognitive_history,
         analyst_history_limit=ANALYST_HISTORY_LIMIT,
         # TurnStatusSink protocol: object with .transition(...).
         # Must inject the coordinator itself, not the unbound method.
@@ -1741,6 +1792,7 @@ def build_app(
         link=(link_coordinator if settings.feature_link_enabled else None),
         link_chat_id=settings.link_chat_id,
         feature_link_enabled=settings.feature_link_enabled,
+        vip_link=vip_link_service,
         image_vision=image_vision,
         video_vision=video_vision,
         media_downloader=media_downloader,

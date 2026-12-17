@@ -155,6 +155,9 @@ def build_dispatcher(
     # Interruptor de autonomía general (AGENTS §4.28): control de la dueña.
     # Sin servicio, el panel no muestra el botón.
     general_autonomy: Any | None = None,
+    # Cuentas vinculadas (FEATURE_LINKED_ACCOUNTS_ENABLED): /vincular,
+    # /desvincular, /vinculos. None ⇒ los comandos no existen.
+    vip_link: Any | None = None,
 ) -> TelegramWiring:
     """Register F1 middleware order and thin routers."""
     dp = Dispatcher()
@@ -290,6 +293,7 @@ def build_dispatcher(
             backfill_queue=backfill_queue,
             ephemeral_event_service=ephemeral_event_service,
             general_autonomy=general_autonomy,
+            vip_link=vip_link,
         )
     )
     if link is not None:
@@ -315,6 +319,12 @@ def build_dispatcher(
             forbidden_keywords=forbidden_keywords,
         )
     )
+    if vip_link is not None:
+        from diana.telegram.handlers.vip_link import build_vip_link_router
+
+        root.include_router(
+            build_vip_link_router(service=vip_link, owner_telegram_id=owner_telegram_id)
+        )
     root.include_router(
         build_admin_router(
             owner_telegram_id=owner_telegram_id,

@@ -969,19 +969,26 @@ class CognitiveDirector:
 
     @staticmethod
     def _drop_open_vip_burst(raw: list[dict]) -> list[dict]:
-        """Remove trailing consecutive VIP rows (open burst already in turno_actual)."""
+        """Remove trailing consecutive VIP rows (open burst already in turno_actual).
+
+        Rows flagged ``linked_account`` come from another account of the same
+        person (owner-declared link): the burst is defined by this chat's rows
+        only, so linked rows are skipped by the walk and always kept.
+        """
         if not raw:
             return raw
-        i = len(raw) - 1
-        while i >= 0:
+        dropped: set[int] = set()
+        for i in range(len(raw) - 1, -1, -1):
             row = raw[i]
+            if isinstance(row, dict) and row.get("linked_account"):
+                continue
             if isinstance(row, dict) and row.get("role") == "vip":
-                i -= 1
+                dropped.add(i)
                 continue
             break
-        if i == len(raw) - 1:
+        if not dropped:
             return list(raw)
-        return list(raw[: i + 1])
+        return [row for i, row in enumerate(raw) if i not in dropped]
 
     @staticmethod
     def _map_history_messages(raw: list[dict]) -> list[HistoryMessage]:

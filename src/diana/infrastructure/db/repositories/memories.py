@@ -73,6 +73,34 @@ class MemoriesRepo:
             )
             return [memory_to_dict(row) for row in result.scalars().all()]
 
+    async def find_by_vips_and_similarity(
+        self,
+        vip_ids: list[UUID],
+        embedding: list[float],
+        threshold: float = 0.75,
+        limit: int = 5,
+    ) -> list[dict]:
+        """Same as :meth:`find_by_vip_and_similarity` over an owner-linked group.
+
+        Only for accounts the owner explicitly declared as the same person
+        (``vip_links``); callers never pass ids of different people.
+        """
+        if not vip_ids:
+            return []
+        async with self._sf() as session:
+            result = await session.execute(
+                select(Memory)
+                .where(
+                    Memory.vip_id.in_(list(vip_ids)),
+                    Memory.status.in_(_VISIBLE_STATUSES),
+                    Memory.category != "perfil",
+                    Memory.embedding.cosine_distance(embedding) < 1 - threshold,
+                )
+                .order_by(Memory.embedding.cosine_distance(embedding))
+                .limit(limit)
+            )
+            return [memory_to_dict(row) for row in result.scalars().all()]
+
     async def replace_vip_profile(
         self,
         vip_id: UUID,

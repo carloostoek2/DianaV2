@@ -191,6 +191,11 @@ class Settings(BaseSettings):
     link_chat_id: int | None = None
     link_disable_frozen_until: datetime = datetime(2099, 12, 31, tzinfo=UTC)
 
+    # Cuentas vinculadas (misma persona con dos cuentas VIP, migración 039):
+    # la dueña declara el vínculo con /vincular y el bot lee historial, memoria
+    # y perfil de la persona completa. OFF → cada cuenta vuelve a ser aislada.
+    feature_linked_accounts_enabled: bool = False
+
     # Evo-Agente Fase 0 (detector de quiebre emocional) — env-driven, default off.
     feature_emotional_detector_enabled: bool = False
     # Retención por tabla (purga): las 3 tablas de agente que crecen sin límite.

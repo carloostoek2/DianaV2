@@ -130,5 +130,5 @@ def test_orm_example_and_policy_expose_feedback_columns() -> None:
 
     assert "scope" in Policy.__table__.c
     assert "quality" not in Policy.__table__.c
-    # 35 pre-Fila-4 tables + turn_outcome_log (030) + profile_synthesis_queue (031).
-    assert len(Base.metadata.tables) == 36
+    # 35 pre-Fila-4 tables + turn_outcome_log (030) + profile_synthesis_queue (031) + vip_links (039).
+    assert len(Base.metadata.tables) == 37

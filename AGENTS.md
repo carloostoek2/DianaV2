@@ -1233,6 +1233,37 @@ la base, encender exige que el estado quede guardado.
 
 ---
 
+4.29 Cuentas vinculadas — una persona, dos cuentas VIP (FEATURE_LINKED_ACCOUNTS_ENABLED)
+
+```
+Dueña declara el vínculo: /vincular <id_secundaria> <id_principal>
+  → Se guarda en vip_links (migración 039, un solo nivel: secundaria → principal)
+  → Lectura cognitiva (solo lectura, sin copiar ni mover filas):
+      - Historial (Analista, knowledge.history, knowledge.context): mensajes
+        recientes de todas las cuentas del grupo entrelazados por hora; las
+        filas de la otra cuenta llevan linked_account=True para que el Director
+        no las confunda con la ráfaga abierta del chat actual
+      - Memoria (knowledge.memory): búsqueda semántica sobre todas las cuentas
+        del grupo
+      - Perfil (manual + sintetizado): el de la cuenta principal, con caída al
+        propio si la principal no tiene
+  → Entrega y operación siguen por cuenta:
+      - Siempre se responde en la ventana donde el VIP escribió
+      - Freeze/pause, aprobaciones, límites diarios y sandbox siguen por chat
+  → Recontacto consolidado en la principal (la secundaria nunca se recontacta
+    por separado; actividad o aprobación abierta en cualquiera frena el recontacto)
+  → DM a la dueña: muestra "(misma persona que <otra cuenta>)" junto al nombre
+  → /desvincular <id> borra la fila y restaura la vista aislada sin residuo
+```
+
+Invariantes: anti-contaminación intacta — solo se unen cuentas que la dueña
+vinculó explícitamente; fallo abierto hacia aislamiento (si `vip_links` no se
+puede leer, cada cuenta opera sola, nunca mezcla otra persona); Cognitive Core
+no importa `linked_accounts` (recibe los mismos puertos); bandera OFF restaura
+el comportamiento aislado previo.
+
+---
+
 4. Contratos críticos que ningún agente puede romper
 
 4.1 Decisor (orden de prioridades actualizado)

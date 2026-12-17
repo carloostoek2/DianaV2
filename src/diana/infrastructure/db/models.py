@@ -52,6 +52,29 @@ class Vip(Base):
     )
 
 
+class VipLink(Base):
+    """Owner-declared link: ``secondary_vip_id`` is the same person as ``primary_vip_id``.
+
+    Migration 039. One level only (a primary is never a secondary).
+    """
+
+    __tablename__ = "vip_links"
+    __table_args__ = (
+        CheckConstraint("secondary_vip_id <> primary_vip_id", name="ck_vip_links_distinct"),
+        Index("ix_vip_links_primary_vip_id", "primary_vip_id"),
+    )
+
+    secondary_vip_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("vips.id", ondelete="CASCADE"), primary_key=True
+    )
+    primary_vip_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("vips.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 class MessageHistory(Base):
     __tablename__ = "message_history"
     __table_args__ = (

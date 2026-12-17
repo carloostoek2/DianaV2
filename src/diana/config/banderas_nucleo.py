@@ -174,6 +174,13 @@ CATALOGO: tuple[BanderaNucleo, ...] = (
         que_se_pierde="El aviso de expulsiones de Lucien deja de llegar.",
     ),
     BanderaNucleo(
+        campo="feature_linked_accounts_enabled",
+        que_se_pierde=(
+            "Las cuentas vinculadas de una misma persona dejan de compartir "
+            "conversación, memoria y perfil."
+        ),
+    ),
+    BanderaNucleo(
         campo="feature_advanced_behavior",
         que_se_pierde="Los mensajes largos vuelven a salir de un solo bloque.",
     ),

@@ -49,9 +49,17 @@ SEED_KEYS = frozenset(
 
 
 def test_orm_exposes_exactly_thirty_five_tables() -> None:
-    """8 F1 + 8 F2 + 3 F3 + owner_marks + business_connections + runtime_timers + persona_versions + daily_message_limits + atencion_cycles + backfill_queue + 6 evo-agente (Fase 0) + ephemeral_events + link_events + turn_outcome_log (Fila 4) = 36 total."""
+    """8 F1 + 8 F2 + 3 F3 + owner_marks + business_connections + runtime_timers + persona_versions + daily_message_limits + atencion_cycles + backfill_queue + 6 evo-agente (Fase 0) + ephemeral_events + link_events + turn_outcome_log (Fila 4) + profile_synthesis_queue + vip_links (039) = 37 total."""
     assert F1_TABLES.issubset(set(Base.metadata.tables.keys()))
-    assert len(Base.metadata.tables) == 36
+    assert len(Base.metadata.tables) == 37
+
+
+def test_vip_links_table_registers_expected_columns() -> None:
+    assert "vip_links" in Base.metadata.tables
+    tbl = Base.metadata.tables["vip_links"]
+    assert set(tbl.columns.keys()) == {"secondary_vip_id", "primary_vip_id", "created_at"}
+    assert "ix_vip_links_primary_vip_id" in {i.name for i in tbl.indexes}
+    assert "ck_vip_links_distinct" in {c.name for c in tbl.constraints if c.name}
 
 
 def test_link_events_table_registers_expected_columns() -> None:

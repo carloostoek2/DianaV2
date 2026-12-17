@@ -631,6 +631,9 @@ def build_menu_router(
     # Interruptor de autonomía general (AGENTS §4.28): control de la dueña,
     # persistido en system_config. None = el panel no muestra el botón.
     general_autonomy: AutonomySwitch | None = None,
+    # Cuentas vinculadas (AGENTS §4.29): apartado "Vínculos" en el menú.
+    # None = botón oculto y callbacks inertes.
+    vip_link: Any | None = None,
 ) -> Router:
     """Build the router serving /start, /menu, m:* callbacks, and menu-session text."""
     router = Router(name="menu")
@@ -657,6 +660,7 @@ def build_menu_router(
             reply_markup=menu_root_keyboard(
                 show_persona=feature_persona_admin_enabled,
                 show_autonomy=autonomy_readiness is not None,
+                show_links=vip_link is not None,
             ),
         )
 
@@ -685,6 +689,7 @@ def build_menu_router(
                     menu_root_keyboard(
                         show_persona=feature_persona_admin_enabled,
                         show_autonomy=autonomy_readiness is not None,
+                        show_links=vip_link is not None,
                     ),
                 )
             return
@@ -703,6 +708,12 @@ def build_menu_router(
         ):
             if parsed.category == "event":
                 await _render_event_list(msg, ephemeral_event_service, actor_id)
+                return
+
+            if parsed.category == "vinculos":
+                from diana.telegram.handlers.vip_link_menu import render_vinculos_home
+
+                await render_vinculos_home(msg, vip_link=vip_link, show_fn=_show)
                 return
 
             if parsed.category == "vips":
@@ -777,6 +788,18 @@ def build_menu_router(
             return
 
         # --- dispatch concrete actions ---
+        if parsed.category == "vinculos":
+            from diana.telegram.handlers.vip_link_menu import dispatch_vinculos_action
+
+            await dispatch_vinculos_action(
+                msg,
+                parsed=parsed,
+                vips=vips,
+                vip_link=vip_link,
+                show_fn=_show,
+            )
+            return
+
         result = await _dispatch_action(
             msg,
             parsed=parsed,

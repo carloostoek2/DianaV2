@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 from uuid import UUID
 
 from aiogram import Bot
@@ -36,10 +37,27 @@ class AiogramOwnerNotifier:
     def __init__(self, bot: Bot, *, owner_telegram_id: int) -> None:
         self._bot = bot
         self._owner_id = owner_telegram_id
+        # Cuentas vinculadas: chat_id → "misma persona que X" (None = sin vínculo).
+        self._linked_label: Any = None
+
+    def set_linked_label_resolver(self, resolver: Any) -> None:
+        """Optional async ``chat_id -> str | None`` appended to the VIP name."""
+        self._linked_label = resolver
+
+    async def _vip_name(self, display_name: str | None, chat_id: int) -> str:
+        name = display_name or str(chat_id)
+        if self._linked_label is None:
+            return name
+        try:
+            label = await self._linked_label(chat_id)
+        except Exception:
+            logger.debug("linked_label_failed", extra={"chat_id": chat_id}, exc_info=True)
+            return name
+        return f"{name} ({label})" if label else name
 
     async def notify_draft(self, payload: DraftNotification) -> int | None:
         turn_id = payload.turn_id if isinstance(payload.turn_id, UUID) else UUID(str(payload.turn_id))
-        name = payload.vip_display_name or str(payload.chat_id)
+        name = await self._vip_name(payload.vip_display_name, payload.chat_id)
         versions = read_versions(payload.evaluation)
         items = versions.get("items") or []
         selected = int(versions.get("selected") or 0)

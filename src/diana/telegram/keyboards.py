@@ -1339,23 +1339,33 @@ def _menu_back_row() -> list[InlineKeyboardButton]:
     return [InlineKeyboardButton(text="🔙 Volver", callback_data=encode_menu("root"))]
 
 
-def menu_root_keyboard(show_persona: bool = False, show_autonomy: bool = False) -> InlineKeyboardMarkup:
+def menu_root_keyboard(
+    show_persona: bool = False,
+    show_autonomy: bool = False,
+    show_links: bool = False,
+) -> InlineKeyboardMarkup:
     """Main menu: the logical categories (VIPs, Review, Sandbox, Metrics, History, Events, Shadow, Config).
 
     ``show_persona`` adds the "Personalidad y reglas" category (Item 3), gated by
     ``FEATURE_PERSONA_ADMIN_ENABLED`` so the default layout is unchanged.
     ``show_autonomy`` adds the Fila 4 "Camino a la autonomía" category, gated by
     ``FEATURE_AUTONOMY_READINESS_ENABLED``.
+    ``show_links`` adds the "Vínculos" category, gated by
+    ``FEATURE_LINKED_ACCOUNTS_ENABLED``.
     """
     rows = [
         [InlineKeyboardButton(text="👥 Mis VIPs", callback_data=encode_menu("vips"))],
+    ]
+    if show_links:
+        rows.append([InlineKeyboardButton(text="🔗 Vínculos", callback_data=encode_menu("vinculos"))])
+    rows.extend([
         [InlineKeyboardButton(text="💬 Revisar mensajes", callback_data=encode_menu("review"))],
         [InlineKeyboardButton(text="🧪 Modo de prueba", callback_data=encode_menu("sandbox"))],
         [InlineKeyboardButton(text="📊 Métricas y aprendizaje", callback_data=encode_menu("metrics"))],
         [InlineKeyboardButton(text="🔍 Historial y diagnóstico", callback_data=encode_menu("history"))],
         [InlineKeyboardButton(text="📅 Eventos temporales", callback_data=encode_menu("event"))],
         [InlineKeyboardButton(text="🤖 Modo sombra", callback_data=encode_menu("sombra"))],
-    ]
+    ])
     if show_autonomy:
         rows.append([
             InlineKeyboardButton(
