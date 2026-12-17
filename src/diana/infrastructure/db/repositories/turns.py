@@ -119,6 +119,29 @@ class SqlTurnStore:
             )
             return result.scalar_one_or_none()
 
+    async def attended_vip_watermark(
+        self, chat_id: int
+    ) -> tuple[int | None, datetime | None]:
+        """Return ``(max_trigger_message_id, max_created_at)`` of real VIP turns.
+
+        Used by ``HorarioAperturaService`` (§4.27) so VIP messages that already
+        had a turn — especially ``closed_no_reply`` (§4.26), ``escalated`` or
+        ``failed``, which deliberately write no ``owner`` row to history — are
+        never reopened as unanswered off-hours messages. Sandbox turns are
+        excluded (``real_vip_turn()``).
+        """
+        stmt = select(
+            func.max(Turn.trigger_message_id),
+            func.max(Turn.created_at),
+        ).where(
+            Turn.chat_id == chat_id,
+            Turn.channel_type == "vip",
+            real_vip_turn(),
+        )
+        async with self._sf() as session:
+            row = (await session.execute(stmt)).one()
+            return row[0], row[1]
+
     async def count_messages_since(
         self, vip_id: UUID, *, since: datetime | None
     ) -> int:

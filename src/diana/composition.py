@@ -1734,6 +1734,7 @@ def build_app(
             vips=vips,
             connections=bc_store,
             coordinator=coordinator,
+            turns=turns,
             # Mismo criterio que la escalación determinística: una ráfaga con
             # palabra prohibida NO se contesta por el pipeline normal.
             matcher_prohibidas=lambda texto: match_forbidden_keywords(

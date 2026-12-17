@@ -86,6 +86,13 @@ class NonTerminalTurnReader(Protocol):
     async def list_non_terminal(self, chat_id: int) -> list[object]: ...
 
 
+@runtime_checkable
+class AttendedWatermarkReader(Protocol):
+    async def attended_vip_watermark(
+        self, chat_id: int
+    ) -> tuple[int | None, datetime | None]: ...
+
+
 def _asegurar_utc(valor: datetime) -> datetime:
     return valor.replace(tzinfo=UTC) if valor.tzinfo is None else valor
 
@@ -124,6 +131,49 @@ def rafaga_pendiente(rows: list[dict], *, ahora: datetime) -> list[dict]:
     return pendientes
 
 
+def filtrar_ya_atendidos(
+    pendientes: list[dict],
+    *,
+    ultimo_message_id: int | None,
+    ultimo_turno_creado_en: datetime | None,
+) -> list[dict]:
+    """Descarta mensajes que ya tuvieron turno real (p. ej. cerrados sin responder).
+
+    Un turno cerrado sin responder (§4.26), escalado o fallido no deja fila
+    ``owner`` en el historial; sin este filtro el barrido periódico lo volvía a
+    tratar como un mensaje pendiente fuera de horario y recreaba el borrador en
+    bucle. Compara primero por ``telegram_message_id`` (monótono por chat y
+    resistente a actualizaciones de timestamp) y cae a ``created_at`` cuando
+    falta algún id.
+    """
+    if ultimo_message_id is None and ultimo_turno_creado_en is None:
+        return list(pendientes)
+
+    corte_ts = (
+        _asegurar_utc(ultimo_turno_creado_en)
+        if ultimo_turno_creado_en is not None
+        else None
+    )
+    restantes: list[dict] = []
+    for row in pendientes:
+        mid = row.get("telegram_message_id")
+        if (
+            ultimo_message_id is not None
+            and isinstance(mid, int)
+            and not isinstance(mid, bool)
+        ):
+            if mid <= ultimo_message_id:
+                continue
+            restantes.append(row)
+            continue
+        if corte_ts is not None:
+            fecha = _fecha_fila(row)
+            if fecha is not None and fecha <= corte_ts:
+                continue
+        restantes.append(row)
+    return restantes
+
+
 def trae_media_sin_ver(textos: Sequence[str]) -> bool:
     """True si alguna línea es una etiqueta de media sin descripción."""
     return any(_MEDIA_SIN_DESCRIPCION.search(t) for t in textos)
@@ -141,6 +191,7 @@ class HorarioAperturaService:
         vips: VipLister,
         connections: ConnectionLookup,
         coordinator: NonTerminalTurnReader,
+        turns: AttendedWatermarkReader | None = None,
         matcher_prohibidas: Callable[[str], Sequence[str]] | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
@@ -150,8 +201,20 @@ class HorarioAperturaService:
         self._vips = vips
         self._connections = connections
         self._coordinator = coordinator
+        self._turns = turns
         self._matcher = matcher_prohibidas
         self._clock = clock or (lambda: datetime.now(UTC))
+
+    async def _corte_atendido(
+        self, chat_id: int
+    ) -> tuple[int | None, datetime | None]:
+        """Marca del último turno VIP real del chat (id + fecha de creación)."""
+        if self._turns is not None:
+            return await self._turns.attended_vip_watermark(chat_id)
+        reader = getattr(self._coordinator, "attended_vip_watermark", None)
+        if callable(reader):
+            return await reader(chat_id)
+        return None, None
 
     async def barrer(self) -> ResultadoBarrido:
         """Una pasada del barrido. Nunca lanza: devuelve el conteo."""
@@ -182,7 +245,7 @@ class HorarioAperturaService:
                 continue
             if motivo is None:
                 abiertos += 1
-            elif motivo != "nada_pendiente":
+            elif motivo not in {"nada_pendiente", "ya_atendido"}:
                 saltados += 1
 
         if abiertos:
@@ -211,6 +274,15 @@ class HorarioAperturaService:
         pendientes = rafaga_pendiente(rows, ahora=ahora)
         if not pendientes:
             return "nada_pendiente"
+
+        ultimo_mid, ultimo_creado = await self._corte_atendido(chat_id)
+        pendientes = filtrar_ya_atendidos(
+            pendientes,
+            ultimo_message_id=ultimo_mid,
+            ultimo_turno_creado_en=ultimo_creado,
+        )
+        if not pendientes:
+            return "ya_atendido"
 
         textos = [str(r.get("text") or "") for r in pendientes]
         if self._matcher is not None:
@@ -252,8 +324,10 @@ class HorarioAperturaService:
 
 
 __all__ = [
+    "AttendedWatermarkReader",
     "HorarioAperturaService",
     "ResultadoBarrido",
+    "filtrar_ya_atendidos",
     "rafaga_pendiente",
     "trae_media_sin_ver",
 ]

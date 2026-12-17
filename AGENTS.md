@@ -1162,8 +1162,11 @@ business_message de un VIP, dentro de la cadena de middlewares
 
 al abrir la ventana (job periódico)
   → HorarioAperturaService: por cada VIP con mensajes suyos sin responder
-      - se salta: congelado, pausado, sin conexión de negocios vigente, o chat con
-        turno vivo (incluida una aprobación esperando)
+      - se salta: congelado, pausado, sin conexión de negocios vigente, chat con
+        turno vivo (incluida una aprobación esperando), o mensajes que ya tuvieron
+        un turno real (p. ej. `closed_no_reply`, `escalated` o `failed`, que no
+        escriben fila `owner` en el historial; se filtra por `trigger_message_id`
+        y, en su defecto, `created_at` del último turno VIP real)
       - arma UN turno normal con la ráfaga pendiente (el mismo formato de ráfaga)
       - lleva el `telegram_message_id` del último mensaje pendiente para que el
         historial se ACTUALICE (upsert) en vez de duplicarse

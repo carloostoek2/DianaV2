@@ -26,6 +26,7 @@ import time as _time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from collections.abc import Sequence
 from typing import Any, Literal, Protocol
 from uuid import UUID, uuid4
@@ -548,6 +549,15 @@ class TurnCoordinator:
     async def get_turn(self, turn_id: UUID) -> TurnRecord | None:
         """Load a durable turn row."""
         return await self._turns.get(turn_id)
+
+    async def attended_vip_watermark(
+        self, chat_id: int
+    ) -> tuple[int | None, datetime | None]:
+        """Return ``(max_trigger_message_id, max_created_at)`` of real VIP turns."""
+        reader = getattr(self._turns, "attended_vip_watermark", None)
+        if not callable(reader):
+            return None, None
+        return await reader(chat_id)
 
     async def begin_turn_unlocked(
         self,

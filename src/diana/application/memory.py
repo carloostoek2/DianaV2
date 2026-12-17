@@ -81,6 +81,28 @@ class InMemoryTurnStore:
                 return turn_id
         return None
 
+    async def attended_vip_watermark(
+        self, chat_id: int
+    ) -> tuple[int | None, datetime | None]:
+        """Return ``(max_trigger_message_id, max_created_at)`` of real VIP turns."""
+        max_mid: int | None = None
+        max_created: datetime | None = None
+        for rec in self._turns.values():
+            if rec.chat_id != chat_id or rec.is_sandbox or rec.channel_type != "vip":
+                continue
+            if rec.trigger_message_id is not None:
+                if max_mid is None or rec.trigger_message_id > max_mid:
+                    max_mid = rec.trigger_message_id
+            if rec.created_at is not None:
+                ts = (
+                    rec.created_at.replace(tzinfo=UTC)
+                    if rec.created_at.tzinfo is None
+                    else rec.created_at
+                )
+                if max_created is None or ts > max_created:
+                    max_created = ts
+        return max_mid, max_created
+
     async def transition(
         self,
         turn_id: UUID,

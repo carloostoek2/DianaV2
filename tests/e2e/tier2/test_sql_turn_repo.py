@@ -247,6 +247,48 @@ async def test_latest_turn_id_sees_a_delivered_turn(session_factory):
     assert await repo.latest_turn_id(314) == turn.id
 
 
+@pytest.mark.db
+@pytest.mark.asyncio
+async def test_attended_vip_watermark_tracks_closed_turns_and_ignores_sandbox(
+    session_factory,
+):
+    repo = SqlTurnStore(session_factory)
+    chat_id = uuid4().int % 1_000_000_000
+    assert await repo.attended_vip_watermark(chat_id) == (None, None)
+
+    await repo.create(
+        TurnRecord(
+            id=uuid4(),
+            chat_id=chat_id,
+            status="superseded",
+            trigger_message_id=601,
+        )
+    )
+    closed = await repo.create(
+        TurnRecord(
+            id=uuid4(),
+            chat_id=chat_id,
+            status="closed_no_reply",
+            trigger_message_id=600,
+        )
+    )
+    await repo.create(
+        TurnRecord(
+            id=uuid4(),
+            chat_id=chat_id,
+            status="closed_no_reply",
+            trigger_message_id=999,
+            is_sandbox=True,
+        )
+    )
+
+    max_mid, max_created = await repo.attended_vip_watermark(chat_id)
+    assert max_mid == 601
+    assert max_created is not None
+    assert closed.created_at is not None
+    assert max_created >= closed.created_at
+
+
 # --- reopen_from_escalated: the only exception to the terminal latch --------
 
 
