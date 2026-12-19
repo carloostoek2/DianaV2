@@ -54,6 +54,21 @@ Hablar de **qué pasa en el producto**, **qué gana o pierde el negocio**, **qu�
 
 Si alguna respuesta es “no”, reescribir el mensaje antes de enviarlo.
 
+0.6 Entorno de producción en contenedores (reglas operativas)
+
+Desde el corte del 2026-12-17, Diana corre en producción en contenedores Docker dentro de `/home/ubuntu/stacks/dianav2/` (fuente de verdad: `compose.yaml`). El bot (`dianav2-bot`), PostgreSQL con pgvector (`dianav2-postgres`), las migraciones one-shot (`dianav2-migrate`) y la limpieza de ventanas VIP (`dianav2-cleanup`) operan como servicios del stack, en la red privada `dianav2_net` y sin puertos publicados en el host. El bot y el cron del host quedaron deshabilitados/retirados.
+
+- **Operación:** usa `/home/ubuntu/stacks/scripts/stackctl` (`list`, `ps dianav2`, `health dianav2`, `logs dianav2 [servicio]`) o `sg docker -c '...'` si tu sesión no tiene el grupo `docker` activo. `restart`, `up` y `stop` son mutantes y requieren aprobación explícita del usuario.
+- **Prohibiciones:** nunca ejecutes `docker compose down`, `docker compose down -v`, `docker volume rm`, `docker rm -f` ni `prune`; no borres volúmenes, bases, respaldos ni archivos de datos. No modifiques producción sin aprobación explícita.
+- **Secretos:** nunca leas, imprimas, copies ni cites valores de `.env`, `app.env` ni `secrets/*`; no los pongas en reportes, logs, commits, issues ni prompts externos. Los secretos viven en `/run/secrets` y los exporta `entrypoint.sh`; `.env` y `app.env` son solo configuración no sensible.
+- **Instancia única:** Diana corre como un solo proceso activo (`dianav2-bot`). No escales réplicas, no levantes un segundo bot/contenedor y no ejecutes a la vez el contenedor y el bot/cron del host (doble polling/escritura). Ver `docs/OPS_SINGLE_INSTANCE.md`.
+- **Despliegue y auto-deploy:** `/home/ubuntu/stacks/scripts/deploy.sh dianav2 [--tag <versión>] [--skip-build] [--dry-run]` requiere aprobación; respalda la DB, construye con tag, levanta sin `down`, valida salud/smoke y hace rollback a `.last_successful_tag`. Cada cambio se commitea y se pushea a `main`; el push dispara GitHub → Komodo → `autodeploy.sh dianav2` → `deploy.sh`. Si hay cambios locales sin commit en archivos versionados, el autodeploy aborta, así que deja el repo limpio antes de empujar. Las migraciones Alembic son one-way: el rollback restaura la imagen, no el esquema ni los datos. Pausa el auto-deploy editando `ENABLED_STACKS` en `/home/ubuntu/stacks/scripts/autodeploy.conf`.
+- **Respaldos:** antes de cambios manuales, confirma/crea un respaldo `pre-ajuste` en `/home/ubuntu/backups/pre-ajuste-<YYYY-MM-DD>/dianav2/`. `bot-backups.timer` corre diario 03:30 UTC y `bot-restore-test.timer` semanal domingo 04:30 UTC; `backup-databases.sh` cubre `dianav2`. Nunca borres ni muevas respaldos sin aprobación.
+- **Validaciones y tests:** `/home/ubuntu/stacks/scripts/check-all.sh` valida `compose config` y permisos de secretos; la suite unitaria del host es `.venv/bin/pytest tests/unit -m "not slow"` (desarrollo local, sin DB ni Telegram en vivo). Reporta PASS/FAIL/SKIP reales; no instales paquetes pesados ni modifiques lockfiles para correr checks.
+- **Referencias:** `docs/CONTENEDORES.md` (operación completa), `/home/ubuntu/stacks/AGENTS.md` (reglas de infraestructura), `/home/ubuntu/stacks/scripts/README.md`, `/home/ubuntu/repos/MIGRACION_SEGUNDA_OLA_RUNBOOK.md` y `/home/ubuntu/stacks/komodo/README.md`.
+
+Esta sección es operativa y no modifica los límites de módulo ni los flujos canónicos de las secciones siguientes.
+
 ---
 
 ---

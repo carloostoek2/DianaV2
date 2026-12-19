@@ -545,6 +545,17 @@ A medida que el sistema ha crecido, estos son los principios que he intentado ma
 
 ---
 
+Estado actual: contenedores
+
+Desde el 2026-12-17 Diana corre en producción en contenedores Docker dentro del stack `dianav2` (`/home/ubuntu/stacks/dianav2/`). El bot, la base PostgreSQL con pgvector, las migraciones de Alembic y el cierre periódico de ventanas VIP operan como servicios del stack; el bot y el cron del host quedaron deshabilitados/retirados para evitar doble polling y doble escritura.
+
+- El bot corre como un solo proceso activo (`dianav2-bot`); no se escala a varias réplicas.
+- La base local tiene los datos restaurados desde Supabase (38 tablas, migraciones al head `039_vip_links`) y respaldos automáticos diarios.
+- Los despliegues se versionan con `deploy.sh` y pueden dispararse automáticamente al hacer push a `main`; las migraciones son one-way.
+- La operación diaria, las reglas de seguridad, los respaldos y las validaciones están en [docs/CONTENEDORES.md](docs/CONTENEDORES.md).
+
+---
+
 Documentación
 
 Este README explica cómo entiendo el producto y qué hemos construido hasta ahora.
@@ -562,6 +573,7 @@ Producto y estado
 Técnica
 
 - "docs/ARCHITECTURE.md" — arquitectura consolidada: capas, módulos y flujos del sistema.
+- "docs/CONTENEDORES.md" — operación en contenedores: servicios, datos, despliegue, respaldos y reglas de seguridad.
 - "docs/REQUERIMIENTOS.md" — requisitos de producto.
 - "docs/SPEC-FASE3.md" — diseño de la Fase 3 (producto completo).
 - "AGENTS.md" — límites de módulo y reglas operativas para el desarrollo.

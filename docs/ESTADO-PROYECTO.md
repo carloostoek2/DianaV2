@@ -3,10 +3,12 @@
 **Fecha:** 2026-09-14
 **Rama:** main · **Head:** `5ff0b77` (Feat/vista borrador autonomia #3).
 **Bot en producción:** Fase 6 (link Lucien→Diana) desplegada y verificada E2E — bot-to-bot DM, aceptación real pasada. Flags `FEATURE_LINK_ENABLED` y `FEATURE_QUALITY_FEEDBACK_ENABLED` activos en `.env`. `GLOBAL_MODE=supervised`; `FEATURE_AUTONOMOUS_MODE=false`. <!-- VERIFY: estado del deploy real (Railway+EC2) no re-verificado en esta actualización -->
-**Base de datos (repo):** Alembic head `036_correction_severity` (cadena 001→036; incluye 030 turn_outcome_log, 031 profile_synthesis_queue, 032–036).
-**Base de datos (producción):** **VERIFICADO 2026-09-14: head `036_correction_severity`** (`alembic_version`; cadena 001→036 aplicadas en prod). Confirmadas tablas 030+ (`turn_outcome_log` con `correction_severity`, `profile_synthesis_queue`, etc.). Snapshot previo 2026-08-22 ya había confirmado datos reales (`link_events`, `examples.quality='gold'`, `ephemeral_events`) al head 029.
+**Base de datos (repo):** Alembic (migraciones; head operativo actual `039_vip_links`; ver `alembic/versions`). Dato histórico del 2026-09-14: entonces el head era `036_correction_severity` (cadena 001→036; incluía 030 turn_outcome_log, 031 profile_synthesis_queue, 032–036).
+**Base de datos (producción):** **VERIFICADO 2026-12-17 (corte a contenedores): head `039_vip_links`** (`alembic_version`; 38 tablas restauradas desde Supabase con conteos idénticos). Dato histórico del 2026-09-14: en ese momento estaba verificado el head `036_correction_severity` (cadena 001→036 aplicadas en prod; confirmadas tablas 030+ como `turn_outcome_log` con `correction_severity` y `profile_synthesis_queue`). Snapshot previo 2026-08-22 ya había confirmado datos reales (`link_events`, `examples.quality='gold'`, `ephemeral_events`) al head 029.
 
 **Actualización 2026-10-19:** aislamiento del sandbox en métricas — columna `turns.is_sandbox` (migración `037_turns_is_sandbox`; el head del repo pasa a **037**), PR #26, `4bc5754`, 2026-10-19. Ver `.planning/quick/sandbox-metrics-isolation/SUMMARY.md`. El resto de este documento no se re-verificó.
+
+**Actualización 2026-12-19 (operación):** producción corre en contenedores Docker en `/home/ubuntu/stacks/dianav2/` desde el corte del 2026-12-17 16:07 UTC: `dianav2-postgres` (pgvector), `dianav2-migrate` (one-shot), `dianav2-cleanup` (loop de 900 s) y `dianav2-bot` (un solo proceso, `healthy`). El host `diana-bot.service` quedó `inactive`/`disabled` y la línea del cron de limpieza VIP fue retirada. Datos restaurados desde Supabase al head `039_vip_links` (38 tablas, conteos idénticos). Detalle operativo en `docs/CONTENEDORES.md`; el resto de este documento no se re-verificó en esa actualización.
 
 **Trabajo reciente (sep 2026, código en `main`):**
 - Vista de borrador con evaluación/autonomía para la dueña (PR #3, `5ff0b77`).
@@ -160,7 +162,7 @@ Menú unificado como superficie principal. Progreso en vivo al aprobar (visto �
 ### Otros
 - Flag `FEATURE_MEMORY_ENABLED=true` (gate del wiring de memoria; alineado también en `system_config` — antes la semilla 003 quedó en `false`).
 - Flag `FEATURE_CONTEXT_ENABLED=true` (2026-08-21): activa el store de contexto interpretado (REQ-MEM-06).
-- Migraciones en repo: **001–036** (`036_correction_severity`). En producción: **verificadas al head `036_correction_severity`** (2026-09-14; antes 001→029 el 2026-08-22).
+- Migraciones (histórico 2026-09-14): en repo **001–036** (`036_correction_severity`); en producción verificadas al head `036_correction_severity` (antes 001→029 el 2026-08-22). Head operativo actual desde el corte del 2026-12-17: **`039_vip_links`**.
 - Persona actualizada. CHANGELOG.md vigente.
 - Auditoría de documentación 2026-08-16: wiki + estado alineados al código post-11-ago. Informes en `.planning/quick/docs-audit-2026-08-16/`.
 

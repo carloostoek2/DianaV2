@@ -8,6 +8,12 @@ Multi-replica / Redis / shared session stores are **out of scope** for this
 product slice. Multi-process chat locking remains residual (TurnCoordinator
 G.4: Postgres `SELECT … FOR UPDATE` / advisory locks).
 
+## Producción en contenedores (nota operativa)
+
+Desde el corte del 2026-12-17, el runtime de producción es **un solo contenedor `dianav2-bot`** dentro del stack `/home/ubuntu/stacks/dianav2/` (red privada `dianav2_net`, sin puertos publicados en el host). El contenedor mantiene la misma garantía de instancia única que el proceso del host anterior: **no escales réplicas**, no levantes un segundo `dianav2-bot` y no dejes corriendo a la vez el contenedor y `diana-bot.service` o el cron del host. `dianav2-cleanup` es un loop de limpieza cada 900 s sin polling de Telegram; tampoco lo dupliques.
+
+El inventario de estado process-local de abajo sigue vigente: aplica al proceso único del contenedor. La operación del stack está en [`docs/CONTENEDORES.md`](CONTENEDORES.md).
+
 ## Process-local inventory
 
 | Component | Location | What is local |
@@ -33,6 +39,7 @@ Do **not** treat these as supported multi-replica features. Prefer a single acti
 
 ## Related
 
+- [`docs/CONTENEDORES.md`](CONTENEDORES.md) — operación en producción con contenedores
 - README: ops assumption under “On startup”
 - `TurnCoordinator` module docstring — G.4 multi-process residual
 - `CorrectSessionStore` docstring — restart-clear / multi-replica out of scope

@@ -3,7 +3,7 @@
 The product README lives at the repo root: [README.md](../README.md).
 
 Installable `src/diana` package: env-driven Settings, PostgreSQL schema via
-Alembic (migrations **001–029**, F1 foundation through F6/feedback), pure
+Alembic (migraciones; head operativo actual `039_vip_links`; ver `alembic/versions`), pure
 cognitive decision pipeline, application shell (orchestrator + admin approval
 gate), Behavior Engine, Learning post-turn, and **Telegram I/O** (aiogram 3
 long-polling) with SQL repository adapters.
@@ -62,7 +62,19 @@ delivery hard-check). **Traceability (Anexo T)** is available for the owner DM:
 - Python **3.12+**
 - PostgreSQL **16+** (for migrations only; unit tests do not need a DB)
 
+## Producción en contenedores
+
+> **Nota:** las secciones `Setup` y `Run` de este documento son para desarrollo local con `venv`; no son el procedimiento de producción. Producción corre en contenedores Docker en `/home/ubuntu/stacks/dianav2/`.
+
+- **Servicios:** `postgres` (pgvector/pgvector pg17 fijado por digest), `migrate` one-shot (`alembic upgrade head`), `cleanup` (loop cada 900 s que sustituye al cron del host) y `bot` (`python -m diana.main`), en la red privada `dianav2_net` y sin puertos publicados en el host.
+- **Operación diaria:** `/home/ubuntu/stacks/scripts/stackctl list|ps|health|logs dianav2 [...]` (usa `sg docker -c '...'` si tu sesión no tiene el grupo `docker` activo). `restart`, `up` y `stop` son operaciones mutantes y requieren aprobación explícita; nunca uses `docker compose down`, `down -v`, `docker volume rm`, `docker rm -f` ni `prune`.
+- **Despliegue:** `/home/ubuntu/stacks/scripts/deploy.sh dianav2 [--tag <versión>] [--skip-build] [--dry-run]` (requiere aprobación). Los push a `main` disparan el webhook de GitHub → Komodo → `autodeploy.sh dianav2` → `deploy.sh`; si hay cambios locales sin commit en archivos versionados, el autodeploy aborta. Las migraciones son one-way y el rollback restaura la imagen, no el esquema ni los datos.
+- **Instancia única:** producción es un solo contenedor `dianav2-bot`; no escales réplicas ni levantes una segunda instancia (ver [docs/OPS_SINGLE_INSTANCE.md](OPS_SINGLE_INSTANCE.md)).
+- **Documentación completa:** [docs/CONTENEDORES.md](CONTENEDORES.md), reglas de infraestructura en `/home/ubuntu/stacks/AGENTS.md` y uso de scripts en `/home/ubuntu/stacks/scripts/README.md`.
+
 ## Setup
+
+> **Solo desarrollo local:** este `Setup` con `venv` no se usa en producción. Producción corre en contenedores; consulta la sección «Producción en contenedores».
 
 ```bash
 python -m venv .venv
@@ -85,6 +97,8 @@ Required:
 **Never commit real tokens or owner IDs.**
 
 ## Run (long-polling)
+
+> **Solo desarrollo local:** este `Run` con `venv` no es el arranque de producción. En producción el bot corre en el contenedor `dianav2-bot`; consulta la sección «Producción en contenedores».
 
 ```bash
 export DATABASE_URL=postgresql+asyncpg://user:pass@localhost:5432/diana
@@ -134,15 +148,18 @@ export DATABASE_URL=postgresql+asyncpg://user:pass@localhost:5432/diana
 alembic upgrade head
 ```
 
-Schema evolves through migrations **001–029** (F1 foundation, F2 knowledge /
-freeze / trace timings, F3 flags·thresholds·auto_send·recontact/promo·calibration·
-owner marks, runtime timers, business connections, persona versions, F4 attention
-channel, F5 memory state columns, evo-agente tables, ephemeral events, link events,
-feedback quality). See `alembic/versions/` and ORM models
-for the authoritative table set (do not hard-code a table count).
-Seeds include non-secret `system_config` keys (`global_mode`, `forbidden_keywords`,
-`eval_thresholds`, feature flags default false, etc.). The `pgcrypto` extension is
-created on upgrade and intentionally retained on downgrade (shared DB-level resource).
+El esquema evoluciona mediante migraciones Alembic (el head operativo actual es
+`039_vip_links`; ver `alembic/versions`). La descripción histórica por fases
+incluye F1 foundation, F2 knowledge / freeze / trace timings, F3
+flags·thresholds·auto_send·recontact/promo·calibration·owner marks, runtime
+timers, business connections, persona versions, F4 attention channel, F5 memory
+state columns, evo-agente tables, ephemeral events, link events y feedback
+quality. Consulta `alembic/versions/` y los modelos ORM para el conjunto
+autoritativo de tablas (no fijes un conteo de tablas).
+Las semillas incluyen llaves no sensibles de `system_config` (`global_mode`,
+`forbidden_keywords`, `eval_thresholds`, feature flags en false por defecto,
+etc.). La extensión `pgcrypto` se crea en el upgrade y se conserva
+intencionalmente en el downgrade (recurso compartido a nivel de base).
 
 ## Docs
 
@@ -156,6 +173,7 @@ created on upgrade and intentionally retained on downgrade (shared DB-level reso
 - [`docs/ANEXO_T-TRAZABILIDAD.md`](docs/ANEXO_T-TRAZABILIDAD.md) — owner DM traceability (implemented)
 - [`.planning/quick/F3-PHASE-STATUS.md`](.planning/quick/F3-PHASE-STATUS.md) — F3 implementation status + flag ops order
 - [`docs/OPS_SINGLE_INSTANCE.md`](docs/OPS_SINGLE_INSTANCE.md) — single-process ops assumption
+- [`docs/CONTENEDORES.md`](CONTENEDORES.md) — operación en producción con contenedores (servicios, datos, despliegue, respaldos y seguridad)
 - [`docs/MINIBOT_HARNESS.md`](docs/MINIBOT_HARNESS.md) — harness de pruebas externo (userbot Telethon) contra el sandbox
 - [`docs/PRODUCT_OWNER_ADMIN_SANDBOX.md`](docs/PRODUCT_OWNER_ADMIN_SANDBOX.md) — owner admin, real VIP facts/notes, sandbox fixtures (**implemented**; product source of truth)
 - [`AGENTS.md`](AGENTS.md) — hard module limits for agents
@@ -166,6 +184,6 @@ created on upgrade and intentionally retained on downgrade (shared DB-level reso
 |----------|------|
 | `EvaluationProfile` | Exactly 7 floats; no single score / confidence |
 | `Decision.action` | `approve` \| `escalate` \| `consult_doctrine` \| `send` — Decider emits `send` when autonomous **flag + mins** met; auto-**delivery** only if autonomous mode service L1/L2 enable (else demote to approve) |
-| Schema | F1 foundation → F6/feedback via migrations **001–029** (see `alembic/versions`) |
+| Schema | Migraciones Alembic (head operativo actual `039_vip_links`; ver `alembic/versions`) |
 | Secrets | Env only; not in seed or repo |
 | Feature flags | Default **`false`** in Settings/env (runtime SoT). Every Settings flag is a live gate — surfaces appear only when their flag is on |
