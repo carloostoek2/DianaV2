@@ -2476,6 +2476,8 @@ class TurnOrchestrator:
             business_connection_id=str(bc).strip(),
             channel_type=incoming.channel_type,
             photo_file_id=incoming.photo_file_id,
+            audio_file_id=incoming.audio_file_id,
+            audio_kind=incoming.audio_kind,
             # AGENTS §4.26: the closing gate must not close a turn whose media
             # nobody could read; the owner decides instead.
             media_unverified=incoming.media_unverified,

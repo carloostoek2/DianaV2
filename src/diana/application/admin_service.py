@@ -394,6 +394,8 @@ class AdminService:
             evaluation=eval_dict,
             trigger_message_id=turn.telegram_message_id,
             photo_file_id=turn.photo_file_id,
+            audio_file_id=turn.audio_file_id,
+            audio_kind=turn.audio_kind,
         )
         await self._approvals.create_waiting(record)
         reason = self._sandbox_reason(turn.chat_id, decision.reason)
@@ -430,6 +432,8 @@ class AdminService:
                     and turn.vip_id is not None
                 ),
                 photo_file_id=turn.photo_file_id,
+                audio_file_id=turn.audio_file_id,
+                audio_kind=turn.audio_kind,
                 # §4.26 (2026-12-09): la dueña puede cerrar CUALQUIER borrador
                 # sin responder (solo reacción) cuando el carril está vivo.
                 show_close_without_reply=self.close_without_reply_enabled,
@@ -1374,6 +1378,8 @@ class AdminService:
             # The turn does not persist the image; an owner-escalated draft left
             # it in its approval row, so the resumed DM can still attach it.
             photo_file_id=getattr(approval, "photo_file_id", None),
+            audio_file_id=getattr(approval, "audio_file_id", None),
+            audio_kind=getattr(approval, "audio_kind", None),
         )
         if plan.action == "reuse_trace_draft":
             return await self._enqueue_resumed_draft(

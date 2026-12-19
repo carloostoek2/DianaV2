@@ -143,6 +143,8 @@ def build_dispatcher(
     # (etiqueta de media sin contenido).
     image_vision: Any | None = None,
     video_vision: Any | None = None,
+    audio_transcription: Any | None = None,
+    audio_max_bytes: int = 20 * 1024 * 1024,
     media_downloader: Any | None = None,
     # False-positive resume (AGENTS §4.21): when ON, the forbidden/J.4
     # short-circuit remembers the VIP message so the owner's triage can later
@@ -348,7 +350,9 @@ def build_dispatcher(
             on_vip_inbound=sessions.cancel_combo_for_chat,
             image_vision=image_vision,
             video_vision=video_vision,
+            audio_transcription=audio_transcription,
             media_downloader=media_downloader,
+            max_audio_bytes=audio_max_bytes,
         )
     )
     if bc_store is not None:

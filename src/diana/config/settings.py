@@ -86,6 +86,26 @@ class Settings(BaseSettings):
     # Plazo para describir un video: subir el archivo y recorrerlo tarda más
     # que una foto.
     gemini_video_timeout_s: Annotated[float, Field(gt=0)] = 45.0
+    # Transcripción de audio (notas de voz, audios y videos circulares).
+    # OFF (default) = hoy sin transcripción (solo etiqueta de media).
+    feature_audio_transcription_enabled: bool = False
+    audio_transcription_backend: Literal["auto", "colab", "replicate"] = "auto"
+    audio_transcription_language: str = "auto"
+    audio_max_bytes: Annotated[int, Field(ge=1)] = 20 * 1024 * 1024
+    audio_colab_url_file: str = "/home/ubuntu/whisper-colab/url.txt"
+    audio_colab_api_key_file: str = "/home/ubuntu/whisper-colab/api_key"
+    audio_colab_start_request_file: str = "/home/ubuntu/whisper-colab/start_request"
+    audio_colab_state_file: str = "/home/ubuntu/whisper-colab/state"
+    audio_colab_start_wait_s: Annotated[float, Field(gt=0)] = 120.0
+    audio_colab_poll_interval_s: Annotated[float, Field(gt=0)] = 5.0
+    audio_colab_down_grace_s: Annotated[float, Field(ge=0)] = 15.0
+    audio_colab_health_timeout_s: Annotated[float, Field(gt=0)] = 3.0
+    audio_colab_http_timeout_s: Annotated[float, Field(gt=0)] = 90.0
+    replicate_api_token: SecretStr = SecretStr("")
+    replicate_whisper_version: str = (
+        "8099696689d249cf8b122d833c36ac3f75505c666a395ca40ef26f68e7d3d16e"
+    )
+    replicate_whisper_timeout_s: Annotated[float, Field(gt=0)] = 90.0
     global_mode: Literal["supervised", "autonomous", "fake_delivery"] = "supervised"
     delivery_max_send_attempts: Annotated[int, Field(ge=1, le=10)] = 3
     delivery_retry_backoff_seconds: Annotated[float, Field(gt=0)] = 0.05

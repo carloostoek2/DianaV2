@@ -1,0 +1,18 @@
+[Unit]
+Description=Whisper on-demand Colab starter
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/repos/DianaV2
+Environment=WHISPER_BASE_DIR=%h/whisper-colab
+ExecStart=%h/repos/DianaV2/scripts/whisper_ondemand.sh
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=whisper-ondemand
+
+[Install]
+WantedBy=default.target

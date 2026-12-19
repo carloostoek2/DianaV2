@@ -165,11 +165,20 @@ from diana.llm.gemini_vision import GeminiVisionProvider
 from diana.llm.hot_swap import LLM_CONFIG_KEY, HotSwapLLMProvider
 from diana.cognitive.image_vision import ImageDescriber
 from diana.cognitive.video_vision import VideoDescriber
+from diana.application.audio_transcription_service import (
+    AudioTranscriptionService,
+    audio_activity_snapshot,
+)
 from diana.application.image_vision_service import (
     ImageVisionService,
     vision_activity_snapshot,
 )
 from diana.application.video_vision_service import VideoVisionService
+from diana.infrastructure.audio import (
+    ColabWhisperClient,
+    FfmpegAudioExtractor,
+    ReplicateWhisperClient,
+)
 from diana.application.vip_opening import VipOpeningService
 from diana.telegram.actuator import AiogramTelegramActuator
 from diana.telegram.handlers.business import download_media_bytes
@@ -279,8 +288,12 @@ def _build_vision_health(
     image_ready: bool,
     video_ready: bool,
     captioner_ready: bool,
+    audio_ready: bool = False,
+    audio_backend_ready: bool = False,
+    audio_colab_ready: bool = False,
+    audio_replicate_ready: bool = False,
 ) -> dict[str, Any]:
-    """Estado real de la visión para ``/health`` (sin secretos).
+    """Estado real de la visión y audio para ``/health`` (sin secretos).
 
     Responde dos preguntas que antes solo vivían en un log de arranque:
     ¿la bandera está encendida pero falta la clave? ¿está armada y no ha
@@ -290,6 +303,7 @@ def _build_vision_health(
     activity = vision_activity_snapshot()
     image_activity = activity.get("image", {})
     video_activity = activity.get("video", {})
+    audio_activity = audio_activity_snapshot()
 
     def _block(flag: bool, ready: bool, counters: dict[str, int]) -> dict[str, Any]:
         problems: list[str] = []
@@ -307,6 +321,23 @@ def _build_vision_health(
             "problems": problems,
         }
 
+    audio_problems: list[str] = []
+    if settings.feature_audio_transcription_enabled and not audio_backend_ready:
+        audio_problems.append("no_audio_backend")
+    elif settings.feature_audio_transcription_enabled and not audio_ready:
+        audio_problems.append("not_ready")
+    audio_block: dict[str, Any] = {
+        "flag": bool(settings.feature_audio_transcription_enabled),
+        "ready": bool(audio_ready),
+        "backend": settings.audio_transcription_backend,
+        "colab_configured": bool(audio_colab_ready),
+        "replicate_configured": bool(audio_replicate_ready),
+        **audio_activity,
+        "activity": "active" if audio_activity.get("analyzed", 0) else "none",
+        "ok": not audio_problems,
+        "problems": audio_problems,
+    }
+
     image_block = _block(
         settings.feature_image_vision_enabled, image_ready, image_activity
     )
@@ -314,9 +345,10 @@ def _build_vision_health(
         settings.feature_video_vision_enabled, video_ready, video_activity
     )
     return {
-        "ok": image_block["ok"] and video_block["ok"],
+        "ok": image_block["ok"] and video_block["ok"] and audio_block["ok"],
         "image": image_block,
         "video": video_block,
+        "audio": audio_block,
     }
 
 
@@ -625,13 +657,42 @@ def build_app(
         send_max_bytes=settings.video_vision_send_max_bytes,
         frames_to_send=settings.video_vision_frames_sent,
     )
+    # Transcripción de audio (FEATURE_AUDIO_TRANSCRIPTION_ENABLED): Colab Whisper
+    # bajo demanda (comparte GPU con Multibot 2) y respaldo Replicate opcional.
+    colab_whisper = ColabWhisperClient(
+        url_file=settings.audio_colab_url_file,
+        api_key_file=settings.audio_colab_api_key_file,
+        start_request_file=settings.audio_colab_start_request_file,
+        state_file=settings.audio_colab_state_file,
+        start_wait_s=settings.audio_colab_start_wait_s,
+        poll_interval_s=settings.audio_colab_poll_interval_s,
+        down_grace_s=settings.audio_colab_down_grace_s,
+        health_timeout_s=settings.audio_colab_health_timeout_s,
+        http_timeout_s=settings.audio_colab_http_timeout_s,
+    )
+    replicate_whisper = ReplicateWhisperClient(
+        api_token=settings.replicate_api_token,
+        version=settings.replicate_whisper_version,
+        timeout_s=settings.replicate_whisper_timeout_s,
+    )
+    audio_transcription = AudioTranscriptionService(
+        colab=colab_whisper,
+        replicate=replicate_whisper,
+        extractor=FfmpegAudioExtractor(),
+        enabled=settings.feature_audio_transcription_enabled,
+        backend=settings.audio_transcription_backend,
+        language=settings.audio_transcription_language,
+    )
     media_downloader = (
         functools.partial(download_media_bytes, bot_inst)
         if (
-            settings.feature_image_vision_enabled
-            or settings.feature_video_vision_enabled
+            (
+                settings.feature_image_vision_enabled
+                or settings.feature_video_vision_enabled
+            )
+            and vision_provider is not None
         )
-        and vision_provider is not None
+        or audio_transcription.enabled
         else None
     )
     # Estado explícito al arrancar: una función apagada no debe parecer un
@@ -643,6 +704,11 @@ def build_app(
             "video_enabled": settings.feature_video_vision_enabled,
             "video_max_frames": settings.video_vision_max_frames,
             "captioner": vision_provider is not None,
+            "audio_enabled": settings.feature_audio_transcription_enabled,
+            "audio_ready": audio_transcription.enabled,
+            "audio_backend": settings.audio_transcription_backend,
+            "audio_colab_ready": colab_whisper.is_configured(),
+            "audio_replicate_ready": replicate_whisper.is_configured(),
         },
     )
     vision_health = functools.partial(
@@ -651,6 +717,10 @@ def build_app(
         image_ready=image_vision.enabled,
         video_ready=video_vision.enabled,
         captioner_ready=vision_provider is not None,
+        audio_ready=audio_transcription.enabled,
+        audio_backend_ready=audio_transcription.backend_ready,
+        audio_colab_ready=colab_whisper.is_configured(),
+        audio_replicate_ready=replicate_whisper.is_configured(),
     )
     clock = SystemClock()
     # Fase 6 (vínculo Lucien→Diana): built ALWAYS (trust_budget pattern) — the
@@ -1799,6 +1869,8 @@ def build_app(
         vip_link=vip_link_service,
         image_vision=image_vision,
         video_vision=video_vision,
+        audio_transcription=audio_transcription,
+        audio_max_bytes=settings.audio_max_bytes,
         media_downloader=media_downloader,
         # False-positive resume: the forbidden/J.4 short-circuit remembers the
         # VIP message so the owner's triage can generate a draft for it.

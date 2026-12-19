@@ -240,6 +240,10 @@ class PendingApproval(Base):
     # Image vision (migration 035): Telegram file_id to attach the photo to the
     # owner approval DM. NULL = plain text approval (pre-vision behavior).
     photo_file_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Audio transcription (migration 040): Telegram file_id and kind
+    # ("voice" | "audio" | "video_note") to attach audio to the owner approval DM.
+    audio_file_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    audio_kind: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'waiting'"))
     owner_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(

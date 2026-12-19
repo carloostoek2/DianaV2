@@ -119,6 +119,10 @@ CATALOGO: tuple[BanderaNucleo, ...] = (
         que_se_pierde="Diana deja de describir los videos.",
     ),
     BanderaNucleo(
+        campo="feature_audio_transcription_enabled",
+        que_se_pierde="Diana deja de transcribir las notas de voz, audios y videos circulares.",
+    ),
+    BanderaNucleo(
         campo="feature_pii_masking_enabled",
         que_se_pierde="Sale del camino la proteccion de datos personales.",
     ),

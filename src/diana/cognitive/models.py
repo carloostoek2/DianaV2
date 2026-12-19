@@ -111,6 +111,9 @@ class IncomingTurn(BaseModel):
     # Image vision: Telegram file_id of the inbound photo, propagated to the
     # owner approval DM. Not used by any cognitive stage.
     photo_file_id: str | None = None
+    # Audio transcription: Telegram file_id and kind propagated to the owner approval DM.
+    audio_file_id: str | None = None
+    audio_kind: Literal["voice", "audio", "video_note"] | None = None
     # AGENTS §4.22/§4.26: the media in this turn was never verified (vision off,
     # privacy filter, provider failure). The closing gate must never close a
     # turn nobody could read — the owner decides instead.

@@ -89,6 +89,9 @@ class ApprovalRecord(BaseModel):
     trigger_message_id: int | None = None
     # Image vision: Telegram file_id attached to the owner approval DM.
     photo_file_id: str | None = None
+    # Audio transcription: Telegram file_id and kind attached to the owner approval DM.
+    audio_file_id: str | None = None
+    audio_kind: Literal["voice", "audio", "video_note"] | None = None
 
 
 class DeliveryRecord(BaseModel):
@@ -125,6 +128,9 @@ class DraftNotification(BaseModel):
     show_quality_feedback: bool = False
     # Image vision: Telegram file_id to attach to the owner DM (None = text only).
     photo_file_id: str | None = None
+    # Audio transcription: Telegram file_id and kind to attach to the owner DM.
+    audio_file_id: str | None = None
+    audio_kind: Literal["voice", "audio", "video_note"] | None = None
     # Cierre silencioso (AGENTS §4.26): el candado se activó y el turno es
     # supervisado → el teclado ofrece "Cerrar sin responder" además de Aprobar.
     # Booleano explícito (no se deriva de ``reason``, que en sandbox va prefijado).
@@ -352,6 +358,10 @@ class VipInboundMessage(BaseModel):
     # Image vision: Telegram file_id of the inbound photo (largest size) so the
     # owner DM can attach the same photo to the approval. None = no photo.
     photo_file_id: str | None = None
+    # Audio transcription: Telegram file_id and kind ("voice" | "audio" | "video_note")
+    # so the owner DM can attach the inbound audio to the approval.
+    audio_file_id: str | None = None
+    audio_kind: Literal["voice", "audio", "video_note"] | None = None
     # True when the message carried a photo/video that produced no description
     # (vision off, local privacy filter marked it sensitive, or the provider
     # failed). Such a turn is never auto-sent: the owner decides (product rule,

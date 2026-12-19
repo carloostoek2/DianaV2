@@ -86,6 +86,37 @@ class AiogramOwnerNotifier:
                     "draft_photo_attach_failed",
                     extra={"turn_id": str(turn_id), "chat_id": payload.chat_id},
                 )
+        # Audio transcription: attach the VIP's voice/audio/video_note above the
+        # draft so the owner hears what Diana received. Best-effort — a stale
+        # file_id must never break the approval flow.
+        if payload.audio_file_id:
+            try:
+                if payload.audio_kind == "voice":
+                    await self._bot.send_voice(
+                        chat_id=self._owner_id,
+                        voice=payload.audio_file_id,
+                        caption="🎤 Nota de voz del VIP",
+                    )
+                elif payload.audio_kind == "video_note":
+                    await self._bot.send_video_note(
+                        chat_id=self._owner_id,
+                        video_note=payload.audio_file_id,
+                    )
+                else:
+                    await self._bot.send_audio(
+                        chat_id=self._owner_id,
+                        audio=payload.audio_file_id,
+                        caption="🎵 Audio del VIP",
+                    )
+            except Exception:
+                logger.warning(
+                    "draft_audio_attach_failed",
+                    extra={
+                        "turn_id": str(turn_id),
+                        "chat_id": payload.chat_id,
+                        "audio_kind": payload.audio_kind,
+                    },
+                )
         msg = await self._bot.send_message(
             chat_id=self._owner_id,
             text=text,
