@@ -431,24 +431,28 @@ class BehaviorEngine:
                         initial=initial,
                     )
 
-                if (
-                    ctx.telegram_message_id is not None
-                    and not ctx.instant
-                ):
-                    pre_read = self._delay.pre_read_delay_seconds()
-                    if pre_read > 0:
-                        await self._clock.sleep(pre_read)
-                    await self._notify_progress(on_progress, "reading")
-                    await self._actuator.read_business_message(
-                        ctx.chat_id,
-                        ctx.telegram_message_id,
-                        business_connection_id=bc,
-                    )
-                    if ctx.mark_media_listened:
-                        await self._mark_media_listened(ctx)
-                    post_read = self._delay.post_read_delay_seconds()
-                    if post_read > 0:
-                        await self._clock.sleep(post_read)
+                if ctx.telegram_message_id is not None:
+                    if not ctx.instant:
+                        pre_read = self._delay.pre_read_delay_seconds()
+                        if pre_read > 0:
+                            await self._clock.sleep(pre_read)
+                        await self._notify_progress(on_progress, "reading")
+                        await self._actuator.read_business_message(
+                            ctx.chat_id,
+                            ctx.telegram_message_id,
+                            business_connection_id=bc,
+                        )
+                        if ctx.mark_media_listened:
+                            await self._mark_media_listened(ctx)
+                        post_read = self._delay.post_read_delay_seconds()
+                        if post_read > 0:
+                            await self._clock.sleep(post_read)
+                    elif ctx.mark_read_when_instant:
+                        # Sandbox instant delivery: no sleeps or typing, but
+                        # still reflect real read + listened receipts (best-effort).
+                        await self.mark_read(ctx)
+                        if ctx.mark_media_listened:
+                            await self._mark_media_listened(ctx)
 
                 typing_secs = 0.0
                 message_ids: list[int] = []

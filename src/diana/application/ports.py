@@ -328,6 +328,9 @@ class DeliveryContext(BaseModel):
     # inbound voice/video-note as listened right after read_business_message
     # (only set when transcription actually succeeded).
     mark_media_listened: bool = False
+    # When True with instant=True (sandbox auto-send), still mark read (and
+    # listened when mark_media_listened=True) with zero waits or typing bubble.
+    mark_read_when_instant: bool = False
 
 
 class DeliveryResult(BaseModel):

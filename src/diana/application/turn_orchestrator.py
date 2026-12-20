@@ -3386,6 +3386,11 @@ class TurnOrchestrator:
             is_frozen=False,
             skip_initial_delay=True,
             instant=True,
+            mark_read_when_instant=True,
+            mark_media_listened=bool(
+                incoming.audio_transcribed
+                and incoming.audio_kind in ("voice", "audio", "video_note")
+            ),
             allow_split=False,
             allow_human_quirks=False,
         )

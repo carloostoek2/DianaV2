@@ -274,3 +274,54 @@ async def test_pre_delay_subtracts_elapsed_delay_and_clamps_zero() -> None:
         )
     )
     assert sleeps == []
+
+
+@pytest.mark.asyncio
+async def test_instant_delivery_marks_read_and_listened_when_requested() -> None:
+    order: list[str] = []
+    actuator = FakeTelegramActuator()
+    orig_read = actuator.read_business_message
+    orig_send = actuator.send_message
+
+    async def _read(*args, **kwargs):
+        order.append("read")
+        return await orig_read(*args, **kwargs)
+
+    async def _send(*args, **kwargs):
+        order.append("send")
+        return await orig_send(*args, **kwargs)
+
+    actuator.read_business_message = _read  # type: ignore[method-assign]
+    actuator.send_message = _send  # type: ignore[method-assign]
+
+    reader = AsyncMock()
+
+    async def _mark(chat_id: int, message_id: int):
+        order.append(f"listened:{chat_id}:{message_id}")
+
+    reader.mark_listened = AsyncMock(side_effect=_mark)
+
+    clock = ImmediateClock()
+    engine = BehaviorEngine(
+        actuator,
+        _FakeDeliveries(),
+        clock=clock,
+        delay_policy=FixedDelayPolicy(initial=120.0, typing=5.0, pre_read=1.0, post_read=2.0),
+        content_reader=reader,
+    )
+    res = await engine.deliver(
+        ["ok"],
+        DeliveryContext(
+            chat_id=42,
+            business_connection_id="bc-1",
+            telegram_message_id=88,
+            skip_initial_delay=True,
+            instant=True,
+            mark_read_when_instant=True,
+            mark_media_listened=True,
+        ),
+        uuid4(),
+    )
+    assert res.success is True
+    assert clock.sleeps == []
+    assert order == ["read", "listened:42:88", "send"]
