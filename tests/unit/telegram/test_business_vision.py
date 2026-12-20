@@ -7,7 +7,17 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from aiogram.types import Chat, Message, PhotoSize, User, Video, VideoNote
+from aiogram.types import (
+    Animation,
+    Chat,
+    Document,
+    Message,
+    PhotoSize,
+    Sticker,
+    User,
+    Video,
+    VideoNote,
+)
 from PIL import Image
 
 from diana.application.image_vision_service import ImageVisionResult
@@ -93,6 +103,60 @@ def _video_note_message() -> Message:
             duration=8,
             file_size=1_500_000,
         ),
+        business_connection_id="bc-1",
+    )
+
+
+def _animation_message(
+    *, caption: str | None = None, media_group_id: str | None = None
+) -> Message:
+    """A GIF from Telegram carries both ``animation`` and ``document``."""
+    return Message(
+        message_id=12,
+        date=0,
+        chat=Chat(id=42, type="private"),
+        from_user=User(id=111, is_bot=False, first_name="Vip"),
+        media_group_id=media_group_id,
+        animation=Animation(
+            file_id="gif-1", file_unique_id="g1", width=200, height=200, duration=2
+        ),
+        document=Document(
+            file_id="gif-1", file_unique_id="g1", mime_type="video/mp4"
+        ),
+        caption=caption,
+        business_connection_id="bc-1",
+    )
+
+
+def _sticker_message() -> Message:
+    return Message(
+        message_id=13,
+        date=0,
+        chat=Chat(id=42, type="private"),
+        from_user=User(id=111, is_bot=False, first_name="Vip"),
+        sticker=Sticker(
+            file_id="stk-1",
+            file_unique_id="s1",
+            type="regular",
+            width=512,
+            height=512,
+            is_animated=False,
+            is_video=False,
+        ),
+        business_connection_id="bc-1",
+    )
+
+
+def _document_message(*, caption: str | None = None) -> Message:
+    return Message(
+        message_id=14,
+        date=0,
+        chat=Chat(id=42, type="private"),
+        from_user=User(id=111, is_bot=False, first_name="Vip"),
+        document=Document(
+            file_id="doc-1", file_unique_id="d1", mime_type="application/pdf"
+        ),
+        caption=caption,
         business_connection_id="bc-1",
     )
 
@@ -517,3 +581,62 @@ async def test_text_message_is_not_unverified_media() -> None:
         _text_message(), vision, AsyncMock(return_value=_png_bytes())
     )
     assert inbound.media_unverified is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("message", "expected_text"),
+    [
+        (_animation_message(), "[gif]"),
+        (_animation_message(caption="mira esto"), "[gif] mira esto"),
+        (_animation_message(media_group_id="grp-gif"), "[gif parte de álbum]"),
+        (_sticker_message(), "[sticker]"),
+    ],
+)
+async def test_gif_and_sticker_are_exempt_from_media_verification_with_vision_on(
+    message: Message, expected_text: str
+) -> None:
+    vision = _FakeVision(
+        ImageVisionResult(enabled=True, sensitive=False, description="x")
+    )
+    downloader = AsyncMock(return_value=_png_bytes())
+    inbound = await _run(message, vision, downloader)
+    assert inbound.text == expected_text
+    assert inbound.media_unverified is False
+    downloader.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("message", "expected_text"),
+    [
+        (_animation_message(), "[gif]"),
+        (_sticker_message(), "[sticker]"),
+    ],
+)
+async def test_gif_and_sticker_are_exempt_from_media_verification_with_vision_off(
+    message: Message, expected_text: str
+) -> None:
+    orch, on_business = _router(None, None)
+    await on_business(message)
+    inbound: VipInboundMessage = orch.handle_vip_message.await_args.args[0]
+    assert inbound.text == expected_text
+    assert inbound.media_unverified is False
+
+
+@pytest.mark.asyncio
+async def test_document_remains_unverified_media() -> None:
+    vision = _FakeVision(
+        ImageVisionResult(enabled=True, sensitive=False, description="x")
+    )
+    inbound_on = await _run(
+        _document_message(), vision, AsyncMock(return_value=_png_bytes())
+    )
+    assert inbound_on.text == "[documento]"
+    assert inbound_on.media_unverified is True
+
+    orch, on_business = _router(None, None)
+    await on_business(_document_message())
+    inbound_off: VipInboundMessage = orch.handle_vip_message.await_args.args[0]
+    assert inbound_off.text == "[documento]"
+    assert inbound_off.media_unverified is True

@@ -37,6 +37,10 @@ _MEDIA_TAGS: tuple[tuple[str, str], ...] = (
 # as N separate albums when it sees N rows.
 ALBUM_MARK = " parte de álbum"
 
+# Casual reaction media with no external vision/audio inspection: leaving them
+# unmarked avoids forcing autonomous turns to manual review (media_vision_unverified).
+_EXEMPT_UNVERIFIED_MEDIA_TAGS: frozenset[str] = frozenset({"gif", "sticker"})
+
 
 def media_tag(message: Any) -> str:
     """Bare media tag for a message, or ``''`` when it carries no media.
@@ -49,6 +53,18 @@ def media_tag(message: Any) -> str:
                 return f"{tag}{ALBUM_MARK}"
             return tag
     return ""
+
+
+def requires_media_verification(message: Any) -> bool:
+    """True when the message carries media that must be verified before auto-send.
+
+    GIFs (``animation``) and stickers (``sticker``) are exempt because they are
+    casual media without external vision/audio review.
+    """
+    tag = media_tag(message)
+    if not tag:
+        return False
+    return tag.removesuffix(ALBUM_MARK) not in _EXEMPT_UNVERIFIED_MEDIA_TAGS
 
 
 def inbound_text(message: Any) -> str:
@@ -69,4 +85,9 @@ def inbound_text(message: Any) -> str:
     return f"[{tag}]" if not caption else f"[{tag}] {caption}"
 
 
-__all__ = ["ALBUM_MARK", "inbound_text", "media_tag"]
+__all__ = [
+    "ALBUM_MARK",
+    "inbound_text",
+    "media_tag",
+    "requires_media_verification",
+]

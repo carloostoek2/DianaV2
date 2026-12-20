@@ -689,10 +689,14 @@ FEATURE_IMAGE_VISION_ENABLED (flag OFF = sin descarga ni análisis; ver 4.23); e
 Decisor no interviene en esta decisión (el filtro es pre-pipeline, capa de
 aplicación + Telegram I/O).
 
-**Regla de media sin ver (decisión de producto, 2026-10-27):** si un mensaje
-trae una foto o un video y quedó SIN descripción — visión apagada, filtro local
+**Regla de media sin ver (decisión de producto, 2026-10-27; excepción 2026-12-20):** si un mensaje
+trae una foto, un video, un audio o un documento y quedó SIN descripción — visión apagada, filtro local
 de privacidad (sensible/identidad) o el proveedor no respondió (fail-open) — el
-turno NUNCA se envía solo. `VipInboundMessage.media_unverified` viaja desde el
+turno NUNCA se envía solo. **Excepción (2026-12-20):** GIF (`animation`) y
+sticker (`sticker`) quedan exentos de `media_unverified` (`requires_media_verification`
+en `telegram/media_tags.py`): son medios casuales sin revisión externa y no se
+degradan a la cola por `media_vision_unverified` (conservan su etiqueta `[gif]`/`[sticker]`,
+y si traen caption o texto igual siguen las reglas normales de seguridad). `VipInboundMessage.media_unverified` viaja desde el
 handler de negocio y el orquestador degrada la decisión a la cola de la dueña
 (reason `media_vision_unverified`, con la foto adjunta cuando aplica), antes del
 gate de autonomía y también en el carril de plantilla de saludo. Motivo: el

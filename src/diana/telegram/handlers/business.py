@@ -41,7 +41,11 @@ from diana.infrastructure.vision.ocr import (
     OcrUnavailableError,
     detect_image_mime,
 )
-from diana.telegram.media_tags import inbound_text, media_tag
+from diana.telegram.media_tags import (
+    inbound_text,
+    media_tag,
+    requires_media_verification,
+)
 
 logger = logging.getLogger("diana.telegram")
 
@@ -391,14 +395,14 @@ async def _vision_text_and_media(
         )
         elapsed_s = max(0.0, time.monotonic() - t0)
         return text, None, a_id, a_kind, unverified, transcribed, elapsed_s
-    # Función apagada para este tipo de media: la etiqueta plana viaja igual,
-    # pero el turno no puede decidirse solo porque el modelo no vio/oyó nada.
+    # Función apagada para este tipo de media: la etiqueta plana viaja igual.
+    # GIF y sticker quedan exentos de verificación (media casual sin visión).
     return (
         inbound_text(message),
         None,
         audio_file_id,
         audio_kind,
-        bool(media_tag(message)),
+        requires_media_verification(message),
         False,
         0.0,
     )
@@ -469,8 +473,9 @@ def build_business_router(
                 max_audio_bytes=max_audio_bytes,
             )
         else:
-            # Sin camino de visión/audio: si hay media, nadie la pudo ver ni oír.
-            media_unverified = bool(media_tag(message))
+            # Sin camino de visión/audio: si hay media que requiere
+            # verificación, nadie la pudo ver ni oír. GIF y sticker quedan exentos.
+            media_unverified = requires_media_verification(message)
         return VipInboundMessage(
             chat_id=message.chat.id,
             text=text,
