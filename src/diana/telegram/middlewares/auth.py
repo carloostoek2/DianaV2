@@ -41,6 +41,7 @@ class PromoMatcher(Protocol):
         *,
         business_connection_id: str,
         telegram_message_id: int | None = None,
+        trigger_text: str | None = None,
     ) -> str: ...
 
 
@@ -159,6 +160,7 @@ class AuthMiddleware(BaseMiddleware):
                             trigger,
                             business_connection_id=str(bc),
                             telegram_message_id=event.message_id,
+                            trigger_text=text,
                         )
                         logger.info(
                             "promo_executed",

@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from diana.cognitive.album_collapse import collapse_album_runs
+from diana.cognitive.history_watermark import annotate_closed_no_reply_rows
 from diana.cognitive.models import Comprehension, IncomingTurn
 from diana.cognitive.ports import MessageHistoryPort
 
@@ -47,6 +48,11 @@ class HistoryRetriever:
         # Album members are one row each in the database but a single line for
         # the model; a 30-photo album would otherwise flood this short window.
         raw = collapse_album_runs(raw)
+        raw = annotate_closed_no_reply_rows(
+            raw,
+            max_message_id=turn.closed_no_reply_message_id,
+            max_created_at=turn.closed_no_reply_at,
+        )
         out: list[dict] = []
         for row in raw:
             if not isinstance(row, dict):

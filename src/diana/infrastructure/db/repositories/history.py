@@ -181,7 +181,7 @@ class SqlMessageHistoryRepo:
             result = await session.execute(
                 select(MessageHistory)
                 .where(MessageHistory.chat_id == chat_id)
-                .order_by(MessageHistory.timestamp.desc())
+                .order_by(MessageHistory.timestamp.desc(), MessageHistory.id.desc())
                 .limit(limit)
             )
             rows = list(result.scalars().all())

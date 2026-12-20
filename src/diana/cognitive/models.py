@@ -118,6 +118,11 @@ class IncomingTurn(BaseModel):
     # privacy filter, provider failure). The closing gate must never close a
     # turn nobody could read — the owner decides instead.
     media_unverified: bool = False
+    # AGENTS §4.26: read-only watermark of the latest closed_no_reply turn in
+    # this chat so prior closed VIP messages stay in resolved history instead
+    # of merging into the new open message block.
+    closed_no_reply_message_id: int | None = None
+    closed_no_reply_at: datetime | None = None
 
 
 # Closed emotion enum (contrato_analista.md A.3). Free strings are forbidden.

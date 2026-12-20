@@ -1638,6 +1638,7 @@ def build_app(
         clock=clock,
         delivery_mode=settings.global_mode,
         feature_general_mode_enabled=feature_general_mode_enabled,
+        history=history,
     )
 
     # F3 Pool 3 — calibration / metrics / admin dashboard (glue only).

@@ -559,6 +559,15 @@ class TurnCoordinator:
             return None, None
         return await reader(chat_id)
 
+    async def closed_no_reply_watermark(
+        self, chat_id: int, *, channel_type: str = "vip"
+    ) -> tuple[int | None, datetime | None]:
+        """Return ``(max_trigger_message_id, max_created_at)`` of closed_no_reply turns."""
+        reader = getattr(self._turns, "closed_no_reply_watermark", None)
+        if not callable(reader):
+            return None, None
+        return await reader(chat_id, channel_type=channel_type)
+
     async def begin_turn_unlocked(
         self,
         *,

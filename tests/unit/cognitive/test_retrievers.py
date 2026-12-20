@@ -1588,6 +1588,44 @@ async def test_history_retriever_collapses_album_into_one_line() -> None:
     assert result[0]["autor"] == "dueña"
 
 
+@pytest.mark.asyncio
+async def test_history_retriever_annotates_closed_no_reply_watermark() -> None:
+    """HistoryRetriever inserts read-only reaction marker only when watermark is set."""
+    from diana.cognitive.history_watermark import CLOSED_REACTION_MARKER
+
+    port = InMemoryMessageHistory(
+        {
+            100: [
+                {
+                    "role": "vip",
+                    "text": "gracias",
+                    "telegram_message_id": 101,
+                    "timestamp": "2026-12-20T10:01:00+00:00",
+                },
+                {
+                    "role": "vip",
+                    "text": "oye pregunta",
+                    "telegram_message_id": 102,
+                    "timestamp": "2026-12-20T10:05:00+00:00",
+                },
+            ]
+        }
+    )
+    retriever = HistoryRetriever(port, limit=20)
+
+    plain_turn = _turn(100)
+    plain_result = await retriever.fetch(plain_turn, _comprehension())
+    assert [row["texto"] for row in plain_result] == ["gracias", "oye pregunta"]
+
+    marked_turn = _turn(100).model_copy(update={"closed_no_reply_message_id": 101})
+    marked_result = await retriever.fetch(marked_turn, _comprehension())
+    assert [(row["autor"], row["texto"]) for row in marked_result] == [
+        ("vip", "gracias"),
+        ("dueña", CLOSED_REACTION_MARKER),
+        ("vip", "oye pregunta"),
+    ]
+
+
 # --- Migración 038: doctrinas de zona gris por tema (match determinista) ---
 
 

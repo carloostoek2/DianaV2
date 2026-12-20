@@ -20,10 +20,12 @@ from datetime import timedelta
 from typing import Any, Protocol
 from uuid import UUID, uuid4
 
+from diana.application.owner_history import append_owner_delivery_history
 from diana.application.ports import (
     DeliveryContext,
     DeliveryMode,
     DeliveryResult,
+    MessageHistoryWriter,
     PromoExecutionStore,
     PromoTriggerRecord,
     PromoTriggerStore,
@@ -76,6 +78,7 @@ class PromoService:
         clock: Clock,
         delivery_mode: DeliveryMode = "supervised",
         feature_general_mode_enabled: bool = False,
+        history: MessageHistoryWriter | None = None,
     ) -> None:
         self._feature_promo_enabled = feature_promo_enabled
         self._feature_general_mode_enabled = feature_general_mode_enabled
@@ -86,6 +89,7 @@ class PromoService:
         self._turns = turns
         self._clock = clock
         self._delivery_mode = delivery_mode
+        self._history = history
 
     async def match_trigger(self, text: str) -> PromoTriggerRecord | None:
         """Exact case-insensitive match after strip. Empty → None."""
@@ -147,6 +151,46 @@ class PromoService:
             return [reintro]
         return [reintro, *sequence[1:]]
 
+    async def _persist_trigger_history(
+        self,
+        chat_id: int,
+        text: str,
+        telegram_message_id: int | None,
+    ) -> None:
+        """Persist the incoming promo trigger as role='vip' (fail-soft).
+
+        Prefers ``upsert_vip_message`` when available and ``telegram_message_id``
+        is set, mirroring ``TurnOrchestrator._append_vip_history_if_persist``.
+        """
+        if self._history is None:
+            return
+        clean_text = (text or "").strip()
+        if not clean_text:
+            return
+        try:
+            upsert = getattr(self._history, "upsert_vip_message", None)
+            if callable(upsert) and telegram_message_id is not None:
+                await upsert(
+                    chat_id,
+                    text=clean_text,
+                    telegram_message_id=telegram_message_id,
+                )
+            else:
+                await self._history.append(
+                    chat_id,
+                    role="vip",
+                    text=clean_text,
+                    telegram_message_id=telegram_message_id,
+                )
+        except Exception:
+            logger.exception(
+                "promo_trigger_history_append_failed",
+                extra={
+                    "chat_id": chat_id,
+                    "telegram_message_id": telegram_message_id,
+                },
+            )
+
     async def execute_promo(
         self,
         chat_id: int,
@@ -154,6 +198,7 @@ class PromoService:
         *,
         business_connection_id: str,
         telegram_message_id: int | None = None,
+        trigger_text: str | None = None,
     ) -> str:
         """Deliver promo sequence and record execution.
 
@@ -238,6 +283,14 @@ class PromoService:
             )
             return "suppressed"
 
+        # Persist incoming trigger right after claim succeeds and before delivery
+        # so timestamps strictly precede outbound promo rows, suppressed retries
+        # don't duplicate history, and crash recovery retains the trigger row.
+        user_text = trigger.trigger_text if trigger_text is None else trigger_text
+        await self._persist_trigger_history(
+            chat_id, user_text, telegram_message_id
+        )
+
         ctx = DeliveryContext(
             chat_id=chat_id,
             business_connection_id=bc,
@@ -287,6 +340,7 @@ class PromoService:
             error=result.error,
             recent=recent,
             execution_id=claim.id,
+            result=result,
         )
         return "sent" if result.success else "failed"
 
@@ -315,6 +369,14 @@ class PromoService:
                 "failed" if not result.success else "delivered",
                 error=result.error or "promo_recovery_missing_trigger_id",
             )
+            if result.success and self._history is not None:
+                await append_owner_delivery_history(
+                    self._history,
+                    chat_id,
+                    result=result,
+                    fallback_text="\n".join(texts),
+                    turn_id=turn_id,
+                )
             return
         execution_id: UUID | None = None
         raw_eid = decision.get("execution_id")
@@ -333,6 +395,7 @@ class PromoService:
             recent=bool(decision.get("recent")),
             recovered=True,
             execution_id=execution_id,
+            result=result,
         )
 
     async def _record_outcome(
@@ -347,6 +410,7 @@ class PromoService:
         recent: bool = False,
         recovered: bool = False,
         execution_id: UUID | None = None,
+        result: DeliveryResult | None = None,
     ) -> None:
         status = "sent" if success else "failed"
         if execution_id is not None:
@@ -367,6 +431,16 @@ class PromoService:
             "delivered" if success else "failed",
             error=error,
         )
+        if success and self._history is not None:
+            await append_owner_delivery_history(
+                self._history,
+                chat_id,
+                result=result
+                if result is not None
+                else DeliveryResult(success=True, texts=list(texts)),
+                fallback_text="\n".join(texts),
+                turn_id=turn_id,
+            )
         event = "promo_executed" if success else "promo_failed"
         if recovered:
             event = "promo_recovered_sent" if success else "promo_recovered_failed"

@@ -55,6 +55,7 @@ from diana.cognitive.exceptions import (
 )
 from diana.cognitive.template_gate import is_phatic_template_reason
 from diana.cognitive.closing_gate import REACTION_ONLY_CLOSING_KINDS
+from diana.cognitive.history_watermark import is_at_or_before_watermark
 from diana.cognitive.models import (
     Decision,
     IncomingTurn,
@@ -151,7 +152,12 @@ def _decision_from_trace(trace: dict | None) -> Decision | None:
         return None
 
 
-def trailing_vip_texts(history_rows: list[dict]) -> list[str]:
+def trailing_vip_texts(
+    history_rows: list[dict],
+    *,
+    closed_message_id: int | None = None,
+    closed_at: datetime | None = None,
+) -> list[str]:
     """Extract chronological texts of the open trailing VIP burst from history."""
     texts_rev: list[str] = []
     for row in reversed(history_rows):
@@ -159,13 +165,21 @@ def trailing_vip_texts(history_rows: list[dict]) -> list[str]:
             break
         if row.get("role") != "vip":
             break
+        if is_at_or_before_watermark(
+            row, max_message_id=closed_message_id, max_created_at=closed_at
+        ):
+            break
         texts_rev.append(str(row.get("text") or ""))
     texts_rev.reverse()
     return [t for t in texts_rev if t.strip()]
 
 
 def trailing_vip_max_message_id(
-    history_rows: list[dict], *, fallback: int | None = None
+    history_rows: list[dict],
+    *,
+    fallback: int | None = None,
+    closed_message_id: int | None = None,
+    closed_at: datetime | None = None,
 ) -> int | None:
     """Highest ``telegram_message_id`` in the open trailing VIP burst.
 
@@ -179,6 +193,10 @@ def trailing_vip_max_message_id(
         if not isinstance(row, dict):
             break
         if row.get("role") != "vip":
+            break
+        if is_at_or_before_watermark(
+            row, max_message_id=closed_message_id, max_created_at=closed_at
+        ):
             break
         mid = row.get("telegram_message_id")
         if isinstance(mid, int) and not isinstance(mid, bool):
@@ -2270,12 +2288,30 @@ class TurnOrchestrator:
             telegram_message_id=incoming.telegram_message_id,
         )
 
+    async def _read_closed_no_reply_watermark(
+        self, chat_id: int, *, channel_type: str = "vip"
+    ) -> tuple[int | None, datetime | None]:
+        """Read the latest closed_no_reply watermark for ``chat_id`` (fail-open)."""
+        reader = getattr(self._coordinator, "closed_no_reply_watermark", None)
+        if not callable(reader):
+            return None, None
+        try:
+            return await reader(chat_id, channel_type=channel_type)
+        except Exception:
+            logger.exception(
+                "closed_no_reply_watermark_read_failed",
+                extra={"chat_id": chat_id, "channel_type": channel_type},
+            )
+            return None, None
+
     async def _coalesce_open_vip_burst(
         self,
         chat_id: int,
         *,
         fallback: str,
         fallback_message_id: int | None = None,
+        closed_message_id: int | None = None,
+        closed_at: datetime | None = None,
     ) -> tuple[str, int | None]:
         """Join trailing unanswered VIP messages and return ``(text, max_mid)``.
 
@@ -2292,9 +2328,18 @@ class TurnOrchestrator:
                 extra={"chat_id": chat_id},
             )
             return fallback, fallback_message_id
-        burst = trailing_vip_texts(recent)
+        burst = trailing_vip_texts(
+            recent,
+            closed_message_id=closed_message_id,
+            closed_at=closed_at,
+        )
         text = format_vip_burst_text(burst, fallback=fallback)
-        max_mid = trailing_vip_max_message_id(recent, fallback=fallback_message_id)
+        max_mid = trailing_vip_max_message_id(
+            recent,
+            fallback=fallback_message_id,
+            closed_message_id=closed_message_id,
+            closed_at=closed_at,
+        )
         if len(burst) > 1:
             logger.info(
                 "vip_open_burst_coalesced",
@@ -2469,6 +2514,9 @@ class TurnOrchestrator:
         # El arranque de un VIP nuevo ya trae su texto unido y acotado (los
         # últimos mensajes sin responder): no se rearma la ráfaga completa del
         # historial importado, que puede abarcar semanas.
+        closed_mid, closed_at = await self._read_closed_no_reply_watermark(
+            incoming.chat_id, channel_type=incoming.channel_type
+        )
         if incoming.skip_coalesce:
             turn_text = incoming.text
             read_message_id = incoming.telegram_message_id
@@ -2477,6 +2525,8 @@ class TurnOrchestrator:
                 incoming.chat_id,
                 fallback=incoming.text,
                 fallback_message_id=incoming.telegram_message_id,
+                closed_message_id=closed_mid,
+                closed_at=closed_at,
             )
 
         turn_ctx = IncomingTurn(
@@ -2493,6 +2543,8 @@ class TurnOrchestrator:
             # AGENTS §4.26: the closing gate must not close a turn whose media
             # nobody could read; the owner decides instead.
             media_unverified=incoming.media_unverified,
+            closed_no_reply_message_id=closed_mid,
+            closed_no_reply_at=closed_at,
         )
 
         try:

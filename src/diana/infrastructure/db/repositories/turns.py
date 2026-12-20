@@ -142,6 +142,33 @@ class SqlTurnStore:
             row = (await session.execute(stmt)).one()
             return row[0], row[1]
 
+    async def closed_no_reply_watermark(
+        self, chat_id: int, *, channel_type: str = "vip"
+    ) -> tuple[int | None, datetime | None]:
+        """Return ``(max_trigger_message_id, max_created_at)`` of closed_no_reply turns.
+
+        Read-only boundary for AGENTS §4.26 so the next turn treats messages
+        already closed with only a reaction as resolved history rather than
+        re-opening them inside the new burst. Sandbox turns are excluded.
+        """
+        non_sandbox = (
+            real_vip_turn()
+            if channel_type == "vip"
+            else Turn.is_sandbox.is_(False)
+        )
+        stmt = select(
+            func.max(Turn.trigger_message_id),
+            func.max(Turn.created_at),
+        ).where(
+            Turn.chat_id == chat_id,
+            Turn.channel_type == channel_type,
+            Turn.status == TurnStatus.CLOSED_NO_REPLY.value,
+            non_sandbox,
+        )
+        async with self._sf() as session:
+            row = (await session.execute(stmt)).one()
+            return row[0], row[1]
+
     async def count_messages_since(
         self, vip_id: UUID, *, since: datetime | None
     ) -> int:

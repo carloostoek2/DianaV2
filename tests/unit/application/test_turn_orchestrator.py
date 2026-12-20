@@ -7553,3 +7553,51 @@ async def test_closing_catchup_ignores_a_non_vip_history_row() -> None:
     text = await g["orch"]._closing_catchup_vip_text(turn_id, 100)  # noqa: SLF001
 
     assert text is None
+
+
+@pytest.mark.asyncio
+async def test_next_turn_after_closed_no_reply_does_not_coalesce_closed_message() -> None:
+    """Turn 1 closed_no_reply sets watermark; turn 2 keeps only its own text."""
+
+    class _SeqDirector:
+        def __init__(self) -> None:
+            self.calls: list[IncomingTurn] = []
+
+        async def handle_turn(self, turn: IncomingTurn) -> Decision:
+            self.calls.append(turn)
+            if len(self.calls) == 1:
+                return _silent_decision()
+            return Decision(
+                action="approve",
+                reason="ok",
+                evaluation=_eval(),
+                draft_text="claro, dime",
+            )
+
+    director = _SeqDirector()
+    g = _build(
+        director,
+        wire_autonomous=True,
+        feature_autonomous_mode=True,
+        global_mode="autonomous",
+        delivery_mode="autonomous",
+    )
+    vip_id = uuid4()
+
+    t1 = await g["orch"].handle_vip_message(
+        _vip(vip_id=vip_id, text="gracias linda", telegram_message_id=101)
+    )
+    t1_rec = await g["turns"].get(t1)
+    assert t1_rec is not None and t1_rec.status == "closed_no_reply"
+    closed_ts = datetime(2026, 12, 20, 10, 1, tzinfo=UTC)
+    g["turns"]._turns[t1] = t1_rec.model_copy(update={"created_at": closed_ts})  # noqa: SLF001
+
+    await g["orch"].handle_vip_message(
+        _vip(vip_id=vip_id, text="oye una pregunta", telegram_message_id=102)
+    )
+
+    assert len(director.calls) == 2
+    second = director.calls[1]
+    assert second.text == "oye una pregunta"
+    assert second.closed_no_reply_message_id == 101
+    assert second.closed_no_reply_at == closed_ts

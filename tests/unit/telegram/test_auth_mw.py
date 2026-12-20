@@ -169,6 +169,7 @@ async def test_non_vip_flag_on_match_executes_promo_handler_not_called() -> None
     assert args[1] is trig
     assert kwargs["business_connection_id"] == "bc-1"
     assert kwargs["telegram_message_id"] == 1
+    assert kwargs["trigger_text"] == "PROMOS"
 
 
 @pytest.mark.asyncio
@@ -271,6 +272,7 @@ async def test_non_vip_flag_on_uses_caption_when_text_missing() -> None:
     assert result is None
     promo.match_trigger.assert_awaited_once_with("promos")
     promo.execute_promo.assert_awaited_once()
+    assert promo.execute_promo.await_args.kwargs["trigger_text"] == "promos"
 
 
 # ---------------------------------------------------------------------------

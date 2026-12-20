@@ -21,6 +21,10 @@ from typing import Any
 from uuid import UUID
 
 from diana.cognitive.album_collapse import collapse_album_runs
+from diana.cognitive.history_watermark import (
+    annotate_closed_no_reply_rows,
+    is_at_or_before_watermark,
+)
 from diana.cognitive.closing_gate import (
     CLOSED_WINDOW_HOURS,
     DEFAULT_MAX_WORDS,
@@ -890,8 +894,25 @@ class CognitiveDirector:
         # An album is N rows in the database but one line for the model: without
         # this, a 30-photo album would eat the whole short window.
         raw = collapse_album_runs(raw)
-        raw = self._drop_open_vip_burst(raw)
-        mapped = self._map_history_messages(raw)
+        # Annotate BEFORE dropping the open VIP burst so the read-only
+        # [cerrado con reacción] marker lands right after the closed VIP run
+        # (and stays visible in historial_reciente once the open burst is dropped).
+        annotated = annotate_closed_no_reply_rows(
+            raw,
+            max_message_id=turn.closed_no_reply_message_id,
+            max_created_at=turn.closed_no_reply_at,
+        )
+        raw = self._drop_open_vip_burst(
+            raw,
+            closed_message_id=turn.closed_no_reply_message_id,
+            closed_at=turn.closed_no_reply_at,
+        )
+        annotated = self._drop_open_vip_burst(
+            annotated,
+            closed_message_id=turn.closed_no_reply_message_id,
+            closed_at=turn.closed_no_reply_at,
+        )
+        mapped = self._map_history_messages(annotated)
         if limit > 0 and len(mapped) > limit:
             mapped = mapped[-limit:]
         fact_topics, policy_topics, voice_tags = await self._catalog_vocabulary(
@@ -906,6 +927,7 @@ class CognitiveDirector:
                 policy_topics=policy_topics,
                 voice_tags=voice_tags,
             ),
+            # closing_gate only sees real owner rows — never the synthetic marker.
             self._last_outbound_text(raw),
             self._last_outbound_ts(raw),
         )
@@ -980,12 +1002,19 @@ class CognitiveDirector:
         )
 
     @staticmethod
-    def _drop_open_vip_burst(raw: list[dict]) -> list[dict]:
+    def _drop_open_vip_burst(
+        raw: list[dict],
+        *,
+        closed_message_id: int | None = None,
+        closed_at: datetime | None = None,
+    ) -> list[dict]:
         """Remove trailing consecutive VIP rows (open burst already in turno_actual).
 
         Rows flagged ``linked_account`` come from another account of the same
         person (owner-declared link): the burst is defined by this chat's rows
-        only, so linked rows are skipped by the walk and always kept.
+        only, so linked rows are skipped by the walk and always kept. Local VIP
+        rows at or before the ``closed_no_reply`` watermark are already resolved
+        and stop the walk so they remain in history.
         """
         if not raw:
             return raw
@@ -995,6 +1024,12 @@ class CognitiveDirector:
             if isinstance(row, dict) and row.get("linked_account"):
                 continue
             if isinstance(row, dict) and row.get("role") == "vip":
+                if is_at_or_before_watermark(
+                    row,
+                    max_message_id=closed_message_id,
+                    max_created_at=closed_at,
+                ):
+                    break
                 dropped.add(i)
                 continue
             break

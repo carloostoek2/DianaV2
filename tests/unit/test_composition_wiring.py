@@ -243,6 +243,8 @@ def test_composition_promo_service_wired(_comp_src: str) -> None:
     assert "PromoTriggerRepo" in _comp_src
     assert "PromoExecutionRepo" in _comp_src
     assert "PromoService(" in _comp_src
+    promo_block = _comp_src.split("promo = PromoService(", 1)[1].split("\n    )", 1)[0]
+    assert "history=history" in promo_block
     assert "feature_promo_enabled = settings.feature_promo_enabled" in _comp_src
     assert "feature_promo_enabled=feature_promo_enabled" in _comp_src
     assert "promo=promo" in _comp_src

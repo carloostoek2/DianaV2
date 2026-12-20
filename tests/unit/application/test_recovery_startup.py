@@ -917,6 +917,96 @@ async def test_startup_promo_grace_still_delivers() -> None:
 
 
 @pytest.mark.asyncio
+async def test_startup_promo_recovery_writes_owner_history() -> None:
+    """Recovered promo delivery appends role='owner' history rows when wired."""
+    from diana.application.memory import InMemoryMessageHistoryWriter, InMemoryTurnStore
+    from diana.application.ports import DeliveryResult
+    from diana.application.promo_service import PROMO_DECISION_KIND, PromoService
+    from tests.unit.application.test_promo_service import (
+        FakeExecutionStore,
+        FakePromoConfig,
+        FakeSequenceDeliverer,
+        FakeTriggerStore,
+        _trigger,
+    )
+
+    deliveries = InMemoryPendingDeliveryStore()
+    approvals = InMemoryPendingApprovalStore()
+    notifier = FakeOwnerNotifier()
+    timers = InMemoryRuntimeTimerStore()
+    turns = InMemoryTurnStore()
+    history = InMemoryMessageHistoryWriter()
+    clock = ImmediateClock()
+    now = clock.now()
+    trig = _trigger(sequence=["hola promo", "info aqui"])
+    turn_id = uuid4()
+    await turns.create(
+        TurnRecord(id=turn_id, chat_id=77, status="promo_pending", vip_id=None)
+    )
+    delivery = DeliveryRecord(
+        id=uuid4(),
+        chat_id=77,
+        business_connection_id="bc",
+        texts=["hola promo", "info aqui"],
+        decision={"kind": PROMO_DECISION_KIND, "trigger_id": str(trig.id)},
+        scheduled_at=now - timedelta(hours=1),
+        status="pending",
+        turn_id=turn_id,
+    )
+    await deliveries.insert_pending(delivery)
+    await deliveries.update_status(delivery.id, "delivering")
+    await timers.create_active(
+        RuntimeTimerRecord(
+            id=uuid4(),
+            chat_id=77,
+            turn_id=turn_id,
+            delivery_id=delivery.id,
+            scheduled_at=now - timedelta(hours=1),
+            initial_delay_seconds=30.0,
+            status="active",
+            created_at=now - timedelta(hours=1),
+        )
+    )
+
+    class _Beh:
+        async def deliver(self, **kwargs: object) -> DeliveryResult:
+            return DeliveryResult(
+                success=True,
+                message_ids=[701, 702],
+                texts=["hola promo", "info aqui"],
+            )
+
+    executions = FakeExecutionStore()
+    promo = PromoService(
+        feature_promo_enabled=True,
+        triggers=FakeTriggerStore([trig]),
+        executions=executions,
+        config=FakePromoConfig(),
+        behavior=FakeSequenceDeliverer(),
+        turns=turns,
+        clock=clock,
+        history=history,
+    )
+    report = await run_startup_recovery(
+        deliveries=deliveries,
+        approvals=approvals,
+        notifier=notifier,
+        clock=clock,
+        timers=timers,
+        behavior=_Beh(),
+        vips=object(),
+        turns=turns,
+        promo=promo,
+    )
+    assert report.promos_recovered == 1
+    rows = await history.get_recent(77, limit=20)
+    assert [(r["role"], r["text"], r["telegram_message_id"]) for r in rows] == [
+        ("owner", "hola promo", 701),
+        ("owner", "info aqui", 702),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_startup_without_turns_traces_timers_backwards_compat() -> None:
     """When optional params are not passed, new counters default to 0."""
     deliveries = InMemoryPendingDeliveryStore()

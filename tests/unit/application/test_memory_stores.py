@@ -409,3 +409,62 @@ async def test_attended_vip_watermark_tracks_max_mid_and_excludes_sandbox() -> N
     max_mid, max_created = await store.attended_vip_watermark(50)
     assert max_mid == 205
     assert max_created == t0 + timedelta(seconds=1)
+
+
+@pytest.mark.asyncio
+async def test_closed_no_reply_watermark_filters_status_sandbox_and_channel() -> None:
+    store = InMemoryTurnStore()
+    t0 = datetime(2026, 12, 20, 10, 0, tzinfo=UTC)
+    assert await store.closed_no_reply_watermark(77) == (None, None)
+
+    for status, mid in (
+        (TurnStatus.SUPERSEDED.value, 900),
+        (TurnStatus.DELIVERED.value, 901),
+        (TurnStatus.ESCALATED.value, 902),
+        (TurnStatus.PENDING_APPROVAL.value, 903),
+    ):
+        await store.create(
+            TurnRecord(
+                id=uuid4(),
+                chat_id=77,
+                status=status,
+                trigger_message_id=mid,
+                created_at=t0 + timedelta(minutes=10),
+            )
+        )
+
+    await store.create(
+        TurnRecord(
+            id=uuid4(),
+            chat_id=77,
+            status=TurnStatus.CLOSED_NO_REPLY.value,
+            trigger_message_id=300,
+            created_at=t0,
+        )
+    )
+    await store.create(
+        TurnRecord(
+            id=uuid4(),
+            chat_id=77,
+            status=TurnStatus.CLOSED_NO_REPLY.value,
+            trigger_message_id=999,
+            is_sandbox=True,
+            created_at=t0 + timedelta(minutes=20),
+        )
+    )
+    await store.create(
+        TurnRecord(
+            id=uuid4(),
+            chat_id=77,
+            status=TurnStatus.CLOSED_NO_REPLY.value,
+            channel_type="atencion",
+            trigger_message_id=888,
+            created_at=t0 + timedelta(minutes=30),
+        )
+    )
+
+    assert await store.closed_no_reply_watermark(77) == (300, t0)
+    assert await store.closed_no_reply_watermark(77, channel_type="atencion") == (
+        888,
+        t0 + timedelta(minutes=30),
+    )

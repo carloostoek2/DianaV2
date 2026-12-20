@@ -3196,3 +3196,64 @@ async def test_always_include_schedule_context_forces_both_when_analyst_false() 
     assert "## Knowledge: knowledge.schedule" in prompt_text
     assert "en las prácticas profesionales, en una casa hogar" in prompt_text
     assert "knowledge.schedule" in EVALUATOR_KNOWLEDGE_BLOCKS
+
+
+@pytest.mark.asyncio
+async def test_build_analyst_input_keeps_closed_no_reply_row_with_marker() -> None:
+    """Closed VIP rows stay in historial_reciente with marker; closing_gate ignores marker."""
+    from diana.cognitive.history_watermark import CLOSED_REACTION_MARKER
+
+    owner_ts = "2026-12-20T10:00:00+00:00"
+    closed_ts = "2026-12-20T10:05:00+00:00"
+    history = InMemoryMessageHistory(
+        {
+            42: [
+                {"role": "owner", "text": "descansa amor", "timestamp": owner_ts},
+                {
+                    "role": "vip",
+                    "text": "gracias linda",
+                    "telegram_message_id": 101,
+                    "timestamp": closed_ts,
+                },
+                {
+                    "role": "vip",
+                    "text": "oye te pregunto algo",
+                    "telegram_message_id": 102,
+                    "timestamp": "2026-12-20T10:30:00+00:00",
+                },
+            ]
+        }
+    )
+    llm = FakeLLM(structured_responses=[], text_responses=[])
+    director = CognitiveDirector(
+        analyst=Analyst(llm),
+        planner=Planner(),
+        registry=build_default_registry(history),
+        context_builder=ContextBuilder(),
+        generator=Generator(llm),
+        evaluator=Evaluator(llm),
+        decider=Decider(),
+        trace=InMemoryTraceStore(),
+        persona="You are Diana.",
+        history=history,
+    )
+    turn = IncomingTurn(
+        turn_id=uuid4(),
+        chat_id=42,
+        text="oye te pregunto algo",
+        telegram_message_id=102,
+        closed_no_reply_message_id=101,
+    )
+
+    analyst_input, last_out_text, last_out_ts = await director._build_analyst_input(  # noqa: SLF001
+        turn
+    )
+
+    assert [(m.autor, m.texto) for m in analyst_input.historial_reciente] == [
+        ("dueña", "descansa amor"),
+        ("vip", "gracias linda"),
+        ("dueña", CLOSED_REACTION_MARKER),
+    ]
+    assert analyst_input.turno_actual == "oye te pregunto algo"
+    assert last_out_text == "descansa amor"
+    assert last_out_ts == owner_ts
