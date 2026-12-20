@@ -180,7 +180,7 @@ done
 chmod 600 "$KEY_FILE"
 KEY="$(cat "$KEY_FILE")"
 : > "$URL_FILE"
-echo down > "$STATE_FILE"
+echo starting > "$STATE_FILE"
 
 # La cuenta gratuita de Colab solo permite una GPU: detener FreeVC si está activa.
 if C sessions 2>/dev/null | grep -qF "[freevc]"; then

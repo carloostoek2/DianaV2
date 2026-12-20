@@ -1813,6 +1813,9 @@ def build_app(
         vips=vips,
         feature_quality_feedback_enabled=settings.feature_quality_feedback_enabled,
         feature_silent_close_enabled=settings.feature_silent_close_enabled,
+        audio_transcription=audio_transcription,
+        media_downloader=media_downloader,
+        max_audio_bytes=settings.audio_max_bytes,
     )
 
     horario_apertura: Any | None = None

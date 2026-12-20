@@ -96,7 +96,7 @@ class Settings(BaseSettings):
     audio_colab_api_key_file: str = "/home/ubuntu/whisper-colab/api_key"
     audio_colab_start_request_file: str = "/home/ubuntu/whisper-colab/start_request"
     audio_colab_state_file: str = "/home/ubuntu/whisper-colab/state"
-    audio_colab_start_wait_s: Annotated[float, Field(gt=0)] = 120.0
+    audio_colab_start_wait_s: Annotated[float, Field(gt=0)] = 210.0
     audio_colab_poll_interval_s: Annotated[float, Field(gt=0)] = 5.0
     audio_colab_down_grace_s: Annotated[float, Field(ge=0)] = 15.0
     audio_colab_health_timeout_s: Annotated[float, Field(gt=0)] = 3.0

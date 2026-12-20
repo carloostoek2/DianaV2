@@ -579,6 +579,37 @@ def build_regen_hint_knowledge(hint: str) -> dict[str, Any]:
     }
 
 
+def _merge_retried_transcript(
+    vip_text: str,
+    audio_kind: str,
+    result: Any,
+    compose_audio_text: Any,
+) -> str:
+    """Merge a retried transcript back into the existing VIP media text."""
+    text = (vip_text or "").strip()
+    clean = (getattr(result, "transcript", None) or "").strip()
+    if audio_kind == "video_note":
+        audio_part = f'audio: "{clean}"'
+        if text.startswith("[video: ") and "]" in text:
+            head, tail = text.split("]", 1)
+            return f"{head} | {audio_part}]{tail}"
+        if text.startswith("[video]"):
+            tail = text[len("[video]") :].strip()
+            if tail:
+                return f"[video] {tail} | {audio_part}"
+            return f"[video: {audio_part}]"
+        return f"[video: {audio_part}]" + (f" {text}" if text else "")
+
+    tag = "voz" if audio_kind == "voice" else "audio"
+    marker = f"[{tag}]"
+    caption = ""
+    if text.startswith(marker):
+        caption = text[len(marker) :].strip()
+    elif text and text != "(mensaje original no disponible)":
+        caption = text
+    return str(compose_audio_text(result, tag=tag, caption=caption))
+
+
 class DraftVariantService:
     """Regenerate and navigate approval draft variants; edits owner message in place."""
 
@@ -595,6 +626,9 @@ class DraftVariantService:
         max_variants: int = MAX_DRAFT_VARIANTS,
         feature_quality_feedback_enabled: bool = False,
         feature_silent_close_enabled: bool = False,
+        audio_transcription: Any = None,
+        media_downloader: Any = None,
+        max_audio_bytes: int = 20 * 1024 * 1024,
     ) -> None:
         self._approvals = approvals
         self._turns = turns
@@ -610,6 +644,9 @@ class DraftVariantService:
         # §4.26 (2026-12-09): every draft offers "Cerrar sin responder" while
         # the supervised close lane is enabled — the flag is the only switch.
         self._feature_silent_close_enabled = bool(feature_silent_close_enabled)
+        self._audio_transcription = audio_transcription
+        self._media_downloader = media_downloader
+        self._max_audio_bytes = max(1, int(max_audio_bytes))
 
     def _assert_owner(self, actor_id: int | None) -> None:
         if actor_id is None or actor_id != self._owner_telegram_id:
@@ -778,6 +815,38 @@ class DraftVariantService:
                 vip_text = await self._resolve_vip_text(
                     locked.chat_id, locked.trigger_message_id
                 )
+            audio_retried_ok = False
+            retried_text = await self._maybe_retry_audio_transcription(
+                locked, vip_text
+            )
+            if retried_text is not None:
+                vip_text = retried_text
+                audio_retried_ok = True
+                logger.info(
+                    "draft_regen_audio_transcribed",
+                    extra={
+                        "turn_id": str(turn_id),
+                        "chat_id": locked.chat_id,
+                        "audio_kind": locked.audio_kind,
+                    },
+                )
+                if (
+                    self._history is not None
+                    and locked.trigger_message_id is not None
+                    and hasattr(self._history, "upsert_vip_message")
+                ):
+                    try:
+                        await self._history.upsert_vip_message(
+                            locked.chat_id,
+                            text=vip_text,
+                            telegram_message_id=locked.trigger_message_id,
+                        )
+                    except Exception:
+                        logger.warning(
+                            "draft_regen_audio_history_update_failed",
+                            extra={"turn_id": str(turn_id)},
+                            exc_info=True,
+                        )
             if not vip_text:
                 vip_text = "(mensaje original no disponible)"
 
@@ -791,6 +860,9 @@ class DraftVariantService:
                 channel_type=(
                     "atencion" if turn.channel_type == "atencion" else "vip"
                 ),
+                photo_file_id=getattr(locked, "photo_file_id", None),
+                audio_file_id=getattr(locked, "audio_file_id", None),
+                audio_kind=getattr(locked, "audio_kind", None),
             )
             hint = read_regen_hint(locked.evaluation)
             knowledge_overrides = (
@@ -863,7 +935,7 @@ class DraftVariantService:
                 "items": items,
                 "selected": selected,
                 "regenerating": False,
-                "vip_text": v.get("vip_text") or vip_text,
+                "vip_text": vip_text if audio_retried_ok else (v.get("vip_text") or vip_text),
             }
             # CAS: only while still waiting (lost race → None, no UI refresh).
             updated = await self._approvals.update_draft(
@@ -931,6 +1003,58 @@ class DraftVariantService:
             return VariantNavResult(
                 ok=False, token="error", toast="Regeneración falló: error inesperado"
             )
+
+    async def _maybe_retry_audio_transcription(
+        self, approval: ApprovalRecord, vip_text: str
+    ) -> str | None:
+        """Re-attempt audio/video_note transcription on regen if still missing."""
+        audio_file_id = getattr(approval, "audio_file_id", None)
+        audio_kind = getattr(approval, "audio_kind", None)
+        if not audio_file_id or audio_kind not in ("voice", "audio", "video_note"):
+            return None
+        if (
+            self._audio_transcription is None
+            or not getattr(self._audio_transcription, "enabled", False)
+            or self._media_downloader is None
+        ):
+            return None
+        from diana.application.media_text import (
+            compose_audio_text,
+            is_audio_transcribed_text,
+        )
+
+        if is_audio_transcribed_text(vip_text, audio_kind):
+            return None
+        try:
+            data = await self._media_downloader(audio_file_id)
+            if not data or len(data) > self._max_audio_bytes:
+                return None
+            if audio_kind == "video_note":
+                result = await self._audio_transcription.transcribe_video_note(
+                    data, mime_type="video/mp4"
+                )
+            elif audio_kind == "voice":
+                result = await self._audio_transcription.transcribe(
+                    data, filename="voice.ogg", mime_type="audio/ogg"
+                )
+            else:
+                result = await self._audio_transcription.transcribe(
+                    data, filename="audio.mp3", mime_type="audio/mpeg"
+                )
+        except Exception as exc:
+            logger.warning(
+                "draft_regen_audio_retry_failed",
+                extra={
+                    "turn_id": str(approval.turn_id),
+                    "audio_kind": audio_kind,
+                    "error_type": type(exc).__name__,
+                },
+            )
+            return None
+        clean = (getattr(result, "transcript", None) or "").strip()
+        if not getattr(result, "enabled", False) or not clean:
+            return None
+        return _merge_retried_transcript(vip_text, audio_kind, result, compose_audio_text)
 
     async def _resolve_vip_text(
         self, chat_id: int, trigger_message_id: int | None
