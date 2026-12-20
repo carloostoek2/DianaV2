@@ -105,6 +105,18 @@ class TelegramReactionPort(Protocol):
 
 
 @runtime_checkable
+class TelegramContentReadPort(Protocol):
+    """Marks a voice/video-note message as listened (Diana's personal account).
+
+    Bot API ``readBusinessMessage`` only marks history read (double checks);
+    clearing the unplayed dot requires MTProto ``messages.readMessageContents``.
+    Best-effort: the BehaviorEngine never fails delivery when this errors.
+    """
+
+    async def mark_listened(self, chat_id: int, message_id: int) -> None: ...
+
+
+@runtime_checkable
 class Clock(Protocol):
     def now(self) -> datetime: ...
 
@@ -144,6 +156,7 @@ __all__ = [
     "ProgressKind",
     "SilentCloseAck",
     "TelegramActuatorPort",
+    "TelegramContentReadPort",
     "TelegramReactionPort",
     "TransientSendError",
     "TurnStatusReader",

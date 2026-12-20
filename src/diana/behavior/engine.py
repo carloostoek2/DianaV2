@@ -38,6 +38,7 @@ from diana.behavior.ports import (
     ProgressKind,
     SilentCloseAck,
     TelegramActuatorPort,
+    TelegramContentReadPort,
     TelegramReactionPort,
     TransientSendError,
     TurnStatusReader,
@@ -70,6 +71,8 @@ _DEFAULT_READ_TIMEOUT_SECONDS = 2.0
 # opens a fresh connection per call; it is best-effort and never decides or
 # blocks the close. Still bounded because the orchestrator holds the chat lock.
 _DEFAULT_REACTION_TIMEOUT_SECONDS = 3.0
+# Ceiling for marking a voice/video-note as listened via Telethon (best-effort).
+_DEFAULT_CONTENT_READ_TIMEOUT_SECONDS = 3.0
 
 
 class BehaviorEngine:
@@ -94,6 +97,8 @@ class BehaviorEngine:
         read_timeout_seconds: float = _DEFAULT_READ_TIMEOUT_SECONDS,
         reaction_sender: TelegramReactionPort | None = None,
         reaction_timeout_seconds: float = _DEFAULT_REACTION_TIMEOUT_SECONDS,
+        content_reader: TelegramContentReadPort | None = None,
+        content_read_timeout_seconds: float = _DEFAULT_CONTENT_READ_TIMEOUT_SECONDS,
     ) -> None:
         self._actuator = actuator
         self._deliveries = deliveries
@@ -111,6 +116,10 @@ class BehaviorEngine:
         self._read_timeout_seconds = max(0.1, float(read_timeout_seconds))
         self._reaction_sender = reaction_sender
         self._reaction_timeout_seconds = max(0.1, float(reaction_timeout_seconds))
+        self._content_reader = content_reader
+        self._content_read_timeout_seconds = max(
+            0.1, float(content_read_timeout_seconds)
+        )
 
     async def mark_read(self, ctx: DeliveryContext) -> bool:
         """Mark the inbound message as read; never sends text (AGENTS §4.26).
@@ -198,6 +207,37 @@ class BehaviorEngine:
         except Exception:
             logger.exception(
                 "reaction_failed", extra={"chat_id": ctx.chat_id}
+            )
+            return False
+
+    async def _mark_media_listened(self, ctx: DeliveryContext) -> bool:
+        """Mark a voice/video-note as listened via Telethon (best-effort)."""
+        if ctx.mode == "fake_delivery":
+            logger.info(
+                "content_read_fake_delivery", extra={"chat_id": ctx.chat_id}
+            )
+            return True
+        message_id = ctx.telegram_message_id
+        if self._content_reader is None or message_id is None:
+            return False
+        try:
+            await asyncio.wait_for(
+                self._content_reader.mark_listened(ctx.chat_id, int(message_id)),
+                timeout=self._content_read_timeout_seconds,
+            )
+            return True
+        except TimeoutError:
+            logger.warning(
+                "content_read_timeout",
+                extra={
+                    "chat_id": ctx.chat_id,
+                    "timeout_s": self._content_read_timeout_seconds,
+                },
+            )
+            return False
+        except Exception:
+            logger.exception(
+                "content_read_failed", extra={"chat_id": ctx.chat_id}
             )
             return False
 
@@ -404,6 +444,8 @@ class BehaviorEngine:
                         ctx.telegram_message_id,
                         business_connection_id=bc,
                     )
+                    if ctx.mark_media_listened:
+                        await self._mark_media_listened(ctx)
                     post_read = self._delay.post_read_delay_seconds()
                     if post_read > 0:
                         await self._clock.sleep(post_read)

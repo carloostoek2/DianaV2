@@ -324,6 +324,10 @@ class DeliveryContext(BaseModel):
     split_chars: int = Field(default=4096, ge=1)
     # Telegram parse mode for the outgoing text (e.g. "HTML"). None = plain text.
     parse_mode: str | None = None
+    # When True and the engine has a Telethon content reader wired, mark the
+    # inbound voice/video-note as listened right after read_business_message
+    # (only set when transcription actually succeeded).
+    mark_media_listened: bool = False
 
 
 class DeliveryResult(BaseModel):
@@ -362,6 +366,12 @@ class VipInboundMessage(BaseModel):
     # so the owner DM can attach the inbound audio to the approval.
     audio_file_id: str | None = None
     audio_kind: Literal["voice", "audio", "video_note"] | None = None
+    # True only when audio/video_note transcription succeeded with non-empty text.
+    audio_transcribed: bool = False
+    # Seconds already spent waking Colab / transcribing this message before the
+    # turn entered TurnOrchestrator; subtracted from the turn's pre-send wait so
+    # cold-start latency counts inside the human delay instead of stacking on top.
+    elapsed_delay_seconds: float = 0.0
     # True when the message carried a photo/video that produced no description
     # (vision off, local privacy filter marked it sensitive, or the provider
     # failed). Such a turn is never auto-sent: the owner decides (product rule,

@@ -2361,6 +2361,20 @@ class AdminService:
                 "delivery_mode_fake",
                 extra={"turn_id": str(turn_id), "chat_id": claimed.chat_id},
             )
+        mark_media_listened = False
+        audio_kind = getattr(claimed, "audio_kind", None)
+        if audio_kind in ("voice", "audio", "video_note") and trigger_message_id is not None:
+            from diana.application.media_text import is_audio_transcribed_text
+
+            try:
+                trig_text = await self._resolve_trigger_text(
+                    claimed.chat_id, trigger_message_id
+                )
+            except Exception:
+                trig_text = ""
+            mark_media_listened = is_audio_transcribed_text(
+                trig_text or "", audio_kind
+            )
         # SEC-F2: is_frozen reflects gate result (False here; True never reaches deliver).
         ctx = DeliveryContext(
             chat_id=claimed.chat_id,
@@ -2373,6 +2387,7 @@ class AdminService:
             allow_split=advanced,
             allow_human_quirks=advanced,
             split_chars=4096,
+            mark_media_listened=mark_media_listened,
         )
         # Deliver outside the chat lock so cancel_pending can interrupt mid-flight.
         result = await self._behavior.deliver(

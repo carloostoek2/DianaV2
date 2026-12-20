@@ -1759,21 +1759,30 @@ class TurnOrchestrator:
         # automated harness). Only when the flag is ON and the chat has an
         # active sandbox session — real VIP traffic keeps its delays.
         pre_delay = 0.0
+        planned_delay = 0.0
+        elapsed_delay = max(
+            0.0, float(getattr(incoming, "elapsed_delay_seconds", 0.0) or 0.0)
+        )
         if not (
             self._feature_sandbox_auto_send
             and self._sandbox_active(chat_id)
         ):
-            pre_delay = (
+            planned_delay = (
                 self._delay_policy.initial_delay_seconds(mode)
                 if self._delay_policy is not None
                 else 0.0
             )
+            # Descontar el tiempo ya invertido despertando Colab / transcribiendo
+            # el audio para que cuente dentro de la espera humana del turno.
+            pre_delay = max(0.0, planned_delay - elapsed_delay)
 
         logger.info(
             "turn_delay_started",
             extra={
                 "turn_id": str(turn_id),
                 "chat_id": chat_id,
+                "planned_delay_s": planned_delay,
+                "elapsed_delay_s": elapsed_delay,
                 "pre_delay_s": pre_delay,
                 "mode": mode,
             },
@@ -1922,6 +1931,9 @@ class TurnOrchestrator:
                 "vip_id": str(incoming.vip_id) if incoming.vip_id else None,
                 "is_edit": bool(incoming.is_edit),
                 "channel_type": incoming.channel_type,
+                "audio_file_id": incoming.audio_file_id,
+                "audio_kind": incoming.audio_kind,
+                "audio_transcribed": bool(incoming.audio_transcribed),
             },
         }
         try:
@@ -3298,6 +3310,10 @@ class TurnOrchestrator:
             allow_split=advanced,
             allow_human_quirks=advanced,
             split_chars=4096,
+            mark_media_listened=bool(
+                incoming.audio_transcribed
+                and incoming.audio_kind in ("voice", "audio", "video_note")
+            ),
         )
         return _AutonomousDeliverJob(text=draft, ctx=ctx, decision=decision)
 
@@ -3553,6 +3569,10 @@ class TurnOrchestrator:
             allow_split=advanced,
             allow_human_quirks=advanced,
             split_chars=4096,
+            mark_media_listened=bool(
+                incoming.audio_transcribed
+                and incoming.audio_kind in ("voice", "audio", "video_note")
+            ),
         )
         return _AutonomousDeliverJob(text=draft, ctx=ctx, decision=decision)
 

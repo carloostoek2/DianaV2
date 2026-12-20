@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 from uuid import UUID
@@ -169,8 +170,8 @@ async def _audio_text_and_id(
     caption: str,
     plain: str,
     max_audio_bytes: int,
-) -> tuple[str, str | None, AudioKind | None, bool]:
-    """Transcribe nota de voz o audio → (texto, file_id, kind, sin verificar)."""
+) -> tuple[str, str | None, AudioKind | None, bool, bool]:
+    """Transcribe nota de voz o audio → (texto, file_id, kind, sin verificar, transcrito)."""
     voice = getattr(message, "voice", None)
     audio = getattr(message, "audio", None)
     if voice is not None:
@@ -184,7 +185,7 @@ async def _audio_text_and_id(
         default_mime = _DEFAULT_AUDIO_MIME
         default_name = "audio.mp3"
     else:
-        return plain, None, None, True
+        return plain, None, None, True, False
     file_id = media_obj.file_id
     declared = getattr(media_obj, "file_size", None)
     if isinstance(declared, int) and declared > max_audio_bytes:
@@ -192,7 +193,7 @@ async def _audio_text_and_id(
             "audio_transcription_skipped_too_large",
             extra={"file_size": declared, "audio_kind": kind},
         )
-        return plain, file_id, kind, True
+        return plain, file_id, kind, True, False
     try:
         audio_bytes = await downloader(file_id)
         mime_type = (getattr(media_obj, "mime_type", None) or default_mime).strip()
@@ -206,12 +207,13 @@ async def _audio_text_and_id(
             extra={"error_type": type(exc).__name__, "audio_kind": kind},
         )
         record_audio_activity("failed")
-        return plain, file_id, kind, True
+        return plain, file_id, kind, True, False
     return (
         compose_audio_text(result, tag=tag, caption=caption),
         file_id,
         kind,
         audio_without_transcript(result),
+        bool(result.enabled and bool((result.transcript or "").strip())),
     )
 
 
@@ -225,11 +227,11 @@ async def _video_note_text_and_id(
     caption: str,
     plain: str,
     max_bytes: int,
-) -> tuple[str, str | None, AudioKind | None, bool]:
+) -> tuple[str, str | None, AudioKind | None, bool, bool]:
     """Analiza video circular (visión + transcripción) descargando una sola vez."""
     video_note = getattr(message, "video_note", None)
     if video_note is None:
-        return plain, None, None, True
+        return plain, None, None, True, False
     file_id = video_note.file_id
     declared = getattr(video_note, "file_size", None)
     if isinstance(declared, int) and declared > max_bytes:
@@ -237,7 +239,7 @@ async def _video_note_text_and_id(
             "video_note_skipped_too_large",
             extra={"file_size": declared},
         )
-        return plain, file_id, "video_note", True
+        return plain, file_id, "video_note", True, False
     try:
         video_bytes = await downloader(file_id)
     except Exception as exc:
@@ -249,7 +251,7 @@ async def _video_note_text_and_id(
             record_vision_activity("video", "failed")
         if audio_transcription is not None:
             record_audio_activity("failed")
-        return plain, file_id, "video_note", True
+        return plain, file_id, "video_note", True, False
 
     mime_type = (getattr(video_note, "mime_type", None) or _DEFAULT_VIDEO_MIME).strip()
 
@@ -296,7 +298,19 @@ async def _video_note_text_and_id(
     audio_unverified = (
         False if audio_result is None else audio_without_transcript(audio_result)
     )
-    return text, file_id, "video_note", visual_unverified or audio_unverified
+    audio_transcribed = bool(
+        audio_result is not None
+        and audio_result.enabled
+        and not audio_result.no_audio
+        and bool((audio_result.transcript or "").strip())
+    )
+    return (
+        text,
+        file_id,
+        "video_note",
+        visual_unverified or audio_unverified,
+        audio_transcribed,
+    )
 
 
 async def _vision_text_and_media(
@@ -307,15 +321,15 @@ async def _vision_text_and_media(
     audio_transcription: AudioTranscriptionService | None,
     downloader: MediaDownloader,
     max_audio_bytes: int = _MAX_VIDEO_BYTES,
-) -> tuple[str, str | None, str | None, AudioKind | None, bool]:
-    """Describe la media entrante → (texto, foto_file_id, audio_file_id, audio_kind, sin describir).
+) -> tuple[str, str | None, str | None, AudioKind | None, bool, bool, float]:
+    """Describe la media entrante → (texto, foto_file_id, audio_file_id, audio_kind, sin describir, audio_transcrito, elapsed_s).
 
     Se llama solo cuando alguna función de media está encendida. Nunca levanta
     excepciones: cualquier fallo vuelve a la etiqueta plana de media. La foto y
     el audio/video circular viajan además a la dueña en el borrador de
     aprobación. Los bytes nunca se guardan en disco.
 
-    El último valor dice si la media quedó sin describir/transcribir: ese turno
+    El quinto valor dice si la media quedó sin describir/transcribir: ese turno
     nunca se envía solo (decisión de producto 2026-10-27).
     """
     caption = (message.caption or "").strip()
@@ -334,11 +348,12 @@ async def _vision_text_and_media(
             caption=caption,
             plain=plain,
         )
-        return text, photo_id, None, None, unverified
+        return text, photo_id, None, None, unverified, False, 0.0
     if getattr(message, "video_note", None) is not None and (
         video_vision is not None or audio_transcription is not None
     ):
-        text, a_id, a_kind, unverified = await _video_note_text_and_id(
+        t0 = time.monotonic()
+        text, a_id, a_kind, unverified, transcribed = await _video_note_text_and_id(
             message,
             video_vision=video_vision,
             audio_transcription=audio_transcription,
@@ -348,7 +363,8 @@ async def _vision_text_and_media(
             plain=plain,
             max_bytes=max(_MAX_VIDEO_BYTES, max_audio_bytes),
         )
-        return text, None, a_id, a_kind, unverified
+        elapsed_s = max(0.0, time.monotonic() - t0) if audio_transcription is not None else 0.0
+        return text, None, a_id, a_kind, unverified, transcribed, elapsed_s
     if message.video and video_vision is not None:
         text, unverified = await _video_text(
             message,
@@ -358,12 +374,13 @@ async def _vision_text_and_media(
             caption=caption,
             plain=plain,
         )
-        return text, None, None, None, unverified
+        return text, None, None, None, unverified, False, 0.0
     if (
         getattr(message, "voice", None) is not None
         or getattr(message, "audio", None) is not None
     ) and audio_transcription is not None:
-        text, a_id, a_kind, unverified = await _audio_text_and_id(
+        t0 = time.monotonic()
+        text, a_id, a_kind, unverified, transcribed = await _audio_text_and_id(
             message,
             audio_transcription=audio_transcription,
             downloader=downloader,
@@ -372,10 +389,19 @@ async def _vision_text_and_media(
             plain=plain,
             max_audio_bytes=max_audio_bytes,
         )
-        return text, None, a_id, a_kind, unverified
+        elapsed_s = max(0.0, time.monotonic() - t0)
+        return text, None, a_id, a_kind, unverified, transcribed, elapsed_s
     # Función apagada para este tipo de media: la etiqueta plana viaja igual,
     # pero el turno no puede decidirse solo porque el modelo no vio/oyó nada.
-    return inbound_text(message), None, audio_file_id, audio_kind, bool(media_tag(message))
+    return (
+        inbound_text(message),
+        None,
+        audio_file_id,
+        audio_kind,
+        bool(media_tag(message)),
+        False,
+        0.0,
+    )
 
 
 def build_business_router(
@@ -412,6 +438,8 @@ def build_business_router(
         text = inbound_text(message)
         photo_file_id: str | None = None
         audio_file_id, audio_kind = _audio_file_meta(message)
+        audio_transcribed = False
+        elapsed_delay_seconds = 0.0
         media_unverified = False
         image_on = image_vision is not None and image_vision.enabled
         video_on = video_vision is not None and video_vision.enabled
@@ -430,6 +458,8 @@ def build_business_router(
                 audio_file_id,
                 audio_kind,
                 media_unverified,
+                audio_transcribed,
+                elapsed_delay_seconds,
             ) = await _vision_text_and_media(
                 message,
                 vision=image_vision if image_on else None,
@@ -453,6 +483,8 @@ def build_business_router(
             photo_file_id=photo_file_id,
             audio_file_id=audio_file_id,
             audio_kind=audio_kind,
+            audio_transcribed=audio_transcribed,
+            elapsed_delay_seconds=elapsed_delay_seconds,
             media_unverified=media_unverified,
         )
 

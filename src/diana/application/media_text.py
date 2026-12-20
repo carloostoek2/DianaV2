@@ -124,11 +124,25 @@ def compose_video_note_text(
     return text
 
 
+def is_audio_transcribed_text(text: str, audio_kind: str | None) -> bool:
+    """True when saved inbound text carries a real transcript for ``audio_kind``."""
+    if not text or not audio_kind:
+        return False
+    if audio_kind == "voice":
+        return '[voz: "' in text
+    if audio_kind == "audio":
+        return '[audio: "' in text
+    if audio_kind == "video_note":
+        return 'audio: "' in text
+    return False
+
+
 __all__ = [
     "SENSITIVE_MARK",
     "audio_without_transcript",
     "compose_audio_text",
     "compose_media_text",
     "compose_video_note_text",
+    "is_audio_transcribed_text",
     "media_without_description",
 ]

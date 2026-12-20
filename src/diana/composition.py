@@ -804,6 +804,30 @@ def build_app(
             logger.info(
                 "silent_close_reaction_disabled_missing_telethon_config"
             )
+    # Marcar audios/videos circulares como escuchados (cuenta personal Telethon):
+    # la Bot API solo marca leído (doble palomita); quitar el puntito requiere
+    # messages.readMessageContents. Best-effort solo cuando sí hubo transcripción.
+    content_reader = None
+    if settings.feature_audio_transcription_enabled:
+        _cr_api_id = settings.telethon_api_id
+        _cr_api_hash = settings.telethon_api_hash.get_secret_value().strip()
+        _cr_session = (settings.telethon_session_path or "").strip()
+        if _cr_api_id and _cr_api_hash and _cr_session:
+            from diana.infrastructure.telethon.content_reader import (
+                TelethonContentReader,
+            )
+
+            content_reader = TelethonContentReader(
+                api_id=int(_cr_api_id),
+                api_hash=_cr_api_hash,
+                session_path=_cr_session,
+            )
+            logger.info(
+                "audio_content_reader_enabled",
+                extra={"session_path": _cr_session},
+            )
+        else:
+            logger.info("audio_content_reader_disabled_missing_telethon_config")
     behavior = BehaviorEngine(
         actuator,
         deliveries,
@@ -816,6 +840,7 @@ def build_app(
         quirk_probability=0.20 if feature_advanced_behavior else 0.0,
         runtime_timer_store=runtime_timers_store,
         reaction_sender=reaction_sender,
+        content_reader=content_reader,
     )
 
     if llm is not None:

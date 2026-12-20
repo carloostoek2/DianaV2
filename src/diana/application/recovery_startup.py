@@ -810,6 +810,9 @@ async def resume_pre_delay_timers(
                 vip_id=vip_id,
                 is_edit=bool(raw_in.get("is_edit")),
                 channel_type=str(raw_in.get("channel_type") or "vip"),
+                audio_file_id=raw_in.get("audio_file_id"),
+                audio_kind=raw_in.get("audio_kind"),
+                audio_transcribed=bool(raw_in.get("audio_transcribed", False)),
             )
         except Exception:
             # Corrupt payload: do not block the pass; fail this turn now.
