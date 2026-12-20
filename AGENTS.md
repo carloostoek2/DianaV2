@@ -89,7 +89,7 @@ Principios rectores (no negociables):
 6. Toda decisión es reconstruible a partir de objetos persistidos.
 7. El Turn Coordinator garantiza la serialización por chat (REQ-NFR-02).
 
-Regla de oro: Todos los nuevos comportamientos de Fase 3+ están envueltos en feature flags (FEATURE_AUTONOMOUS_MODE, FEATURE_RECONTACT_ENABLED, FEATURE_PROMO_ENABLED, FEATURE_CALIBRATION_ENABLED, FEATURE_ADVANCED_BEHAVIOR, FEATURE_GENERAL_MODE_ENABLED, FEATURE_LINK_ENABLED, FEATURE_QUALITY_FEEDBACK_ENABLED, FEATURE_SANDBOX_AUTO_SEND, FEATURE_GRAY_ZONE_PROPOSAL_ENABLED, FEATURE_AUTONOMY_READINESS_ENABLED con sus derivados FEATURE_AUTONOMY_COINCIDENCE_ENABLED, FEATURE_AUTONOMY_QUALITY_ENABLED, FEATURE_AUTONOMY_RECOMMENDATION_ENABLED, FEATURE_IMAGE_VISION_ENABLED, FEATURE_VIDEO_VISION_ENABLED, FEATURE_SILENT_CLOSE_ENABLED, FEATURE_EMOJI_ONLY_SILENT_CLOSE_ENABLED, FEATURE_STICKER_ONLY_SILENT_CLOSE_ENABLED, FEATURE_SILENT_CLOSE_REACTION_ENABLED, y los flags de evolución de agente). Si un flag está desactivado, el sistema se comporta como en la fase anterior. Excepción documentada: los eventos temporales no tienen flag (siempre cableados).
+Regla de oro: Todos los nuevos comportamientos de Fase 3+ están envueltos en feature flags (FEATURE_AUTONOMOUS_MODE, FEATURE_RECONTACT_ENABLED, FEATURE_PROMO_ENABLED, FEATURE_CALIBRATION_ENABLED, FEATURE_ADVANCED_BEHAVIOR, FEATURE_GENERAL_MODE_ENABLED, FEATURE_LINK_ENABLED, FEATURE_QUALITY_FEEDBACK_ENABLED, FEATURE_SANDBOX_AUTO_SEND, FEATURE_GRAY_ZONE_PROPOSAL_ENABLED, FEATURE_AUTONOMY_READINESS_ENABLED con sus derivados FEATURE_AUTONOMY_COINCIDENCE_ENABLED, FEATURE_AUTONOMY_QUALITY_ENABLED, FEATURE_AUTONOMY_RECOMMENDATION_ENABLED, FEATURE_IMAGE_VISION_ENABLED, FEATURE_VIDEO_VISION_ENABLED, FEATURE_AUDIO_TRANSCRIPTION_ENABLED, FEATURE_SILENT_CLOSE_ENABLED, FEATURE_EMOJI_ONLY_SILENT_CLOSE_ENABLED, FEATURE_STICKER_ONLY_SILENT_CLOSE_ENABLED, FEATURE_SILENT_CLOSE_REACTION_ENABLED, y los flags de evolución de agente). Si un flag está desactivado, el sistema se comporta como en la fase anterior. Excepción documentada: los eventos temporales no tienen flag (siempre cableados).
 
 Regla de PRIORIDAD — feature flags en el .env real (fija desde 2026-09-02, obligatoria para toda implementación):
 
@@ -1279,6 +1279,51 @@ vinculó explícitamente; fallo abierto hacia aislamiento (si `vip_links` no se
 puede leer, cada cuenta opera sola, nunca mezcla otra persona); Cognitive Core
 no importa `linked_accounts` (recibe los mismos puertos); bandera OFF restaura
 el comportamiento aislado previo.
+
+---
+
+4.30 Transcripción de audios y videos circulares (FEATURE_AUDIO_TRANSCRIPTION_ENABLED)
+
+```
+business_message (solo VIP y Atención) con voice / audio / video_note + flag ON:
+  → Descarga bytes en memoria (nunca se persisten audios en disco ni en DB)
+  → Si es video_note: una sola descarga → video_vision.analyze() + audio_transcription.transcribe_video_note() en paralelo
+      (ffmpeg/ffprobe extrae pista 16 kHz mono WAV; si no hay audio → no_audio=True)
+  → AudioTranscriptionService (backend: auto | colab | replicate; idioma default: auto):
+      1. ColabWhisperClient (primario): verifica GET /health real (no solo archivo state).
+         Si está dormido toca /home/ubuntu/whisper-colab/start_request → whisper-ondemand.service
+         arranca scripts/arrancar_whisper.sh (state=starting, espera hasta AUDIO_COLAB_START_WAIT_S=210s).
+         El servidor en Colab (scripts/whisper_server.py, faster-whisper medium) decodifica con ffmpeg
+         (sin depender de PyAV), carga librerías CUDA 12 (nvidia-cublas-cu12 / nvidia-cudnn-cu12), ejecuta
+         un warmup silencioso de 1s antes de reportar model_loaded=true y se expone por Tailscale
+         (respaldo: túnel rápido de Cloudflare).
+         GPU compartida con Multibot 2 (FreeVC): ambos lanzadores toman /home/ubuntu/freevc-colab/colab_gpu.lock
+         y detienen limpiamente la sesión del otro bot solo si no está busy.
+      2. ReplicateWhisperClient (respaldo de pago en backend=auto si hay REPLICATE_API_TOKEN):
+         sube a /v1/files y ejecuta openai/whisper en /v1/predictions con Prefer: wait + polling.
+      3. Si ambos fallan: fail-open a etiqueta plana [voz] / [audio] / [video] + media_unverified=True
+         (el turno nunca se envía solo: va a la cola de la dueña, §4.22).
+  → En video_note: si falta descripción visual (visión apagada, sensible o falló), media_unverified=True
+    aunque el audio sí se haya transcrito (decisión de producto).
+  → Tiempo de espera de Colab: business.py mide elapsed_delay_seconds y TurnOrchestrator lo descuenta
+    de pre_delay (max(0, planned_delay - elapsed_delay)) para no sumar el arranque encima de la espera humana.
+  → Adjunto en borrador: audio_file_id + audio_kind se persisten en pending_approvals (migración 040)
+    y AiogramOwnerNotifier adjunta el audio (send_voice / send_audio / send_video_note) de forma best-effort.
+  → Regenerar borrador (DraftVariantService.regenerate): si el borrador es de un audio/video_note aún sin
+    transcribir, reintenta la transcripción antes de volver a correr el Director; si funciona, actualiza
+    vip_history (upsert_vip_message) y _draft_versions.vip_text.
+  → Marcar como escuchado/visto: al enviar la respuesta, BehaviorEngine llama a TelethonContentReader
+    (messages.readMessageContents) de forma best-effort justo después de read_business_message SOLO si
+    el audio sí se transcribió (audio_transcribed=True).
+  → Sandbox instantáneo: _prepare_sandbox_send usa instant=True con mark_read_when_instant=True y
+    mark_media_listened (sin esperas ni typing, pero reflejando visto y puntito azul real).
+```
+
+Invariantes: solo aplica a mensajes en vivo de VIP y Atención (no mensajes propios de la dueña ni
+importación histórica de Telethon); el texto transcrito entra como texto normal del turno y pasa por
+el enmascarado PII antes del LLM (`FEATURE_PII_MASKING_ENABLED`); no se agregan dependencias Python
+nuevas en `pyproject.toml`; la bandera está registrada en `banderas_nucleo.py` y expuesta en `/health`
+(`vision.audio`).
 
 ---
 

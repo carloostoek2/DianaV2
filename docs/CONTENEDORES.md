@@ -41,7 +41,7 @@ La imagen `dianav2-bot:${IMAGE_TAG:-local}` se construye desde `Dockerfile` (Pyt
 Los datos se restauraron desde Supabase el **2026-12-17** (dump final del corte; los archivos están en `/home/ubuntu/backups/pre-ajuste-2026-12-17/dianav2/`):
 
 - **38 tablas** en `public`; conteos **38/38 idénticos** contra Supabase (diff vacío y md5 de conteos iguales).
-- `alembic_version = 039_vip_links` (head). `alembic current` reporta head.
+- `alembic_version = 040_approval_audio_file_id` (head; migración aditiva del 2026-12-20 sobre `pending_approvals` para `audio_file_id` y `audio_kind`, encima del restore base `039_vip_links` del 2026-12-17). `alembic current` reporta head.
 - Tamaño de la base local: **61 MB**; PostgreSQL 17.12.
 - Extensiones verificadas: `vector 1.0.0` en `public`, `pgcrypto 1.3` y `uuid-ossp 1.1` en `extensions`, `plpgsql 1.0` en `pg_catalog`.
 - Índices HNSW verificados: `examples_embedding_idx`, `memories_embedding_idx` y `policies_embedding_idx` (`USING hnsw (embedding vector_cosine_ops)`). El dump de Supabase tenía `vector 0.8.2`; en local los índices HNSW se reconstruyeron al restaurar.
@@ -64,6 +64,7 @@ Montajes del contenedor `bot`:
 - `/home/ubuntu/repos/DianaV2/runtime` ↔ `/home/ubuntu/repos/DianaV2/runtime` (`rw`, misma ruta del host): `TELETHON_SESSION_PATH`, sesión de Telethon, `tessdata`, `contract_watchdog.json`, `banderas_arranque.json`, logs y otros archivos de runtime.
 - `/home/ubuntu/repos/DianaV2/runtime` ↔ `/app/runtime` (`rw`): la app instalada en `/app/src` resuelve `Path(__file__).parents[3]/"runtime"` a `/app/runtime`.
 - `/home/ubuntu/.cache/huggingface` ↔ `/home/ubuntu/.cache/huggingface` (`rw`): caché de `sentence-transformers`; la imagen usa `HOME=/home/ubuntu` y `HF_HOME=/home/ubuntu/.cache/huggingface`.
+- `/home/ubuntu/whisper-colab` ↔ `/home/ubuntu/whisper-colab` (`rw`, misma ruta del host): intercambio con el daemon bajo demanda de Whisper en Colab (`whisper-ondemand.service`, activo en el host); lee `url.txt`, `api_key`, `state` y escribe `start_request`. Comparte cuenta de Google y bloqueo `/home/ubuntu/freevc-colab/colab_gpu.lock` con `multibot2`.
 - `./app.env` ↔ `/app/.env` (`ro`): **solo configuración no sensible**. Se monta únicamente para que `aviso_banderas` lea los nombres `FEATURE_*` del `.env`; el archivo no está dentro de la imagen.
 - `./entrypoint.sh` ↔ `/usr/local/bin/dianav2-entrypoint.sh` (`ro`) para todos los servicios de la imagen `dianav2-bot`.
 
@@ -77,7 +78,7 @@ No se monta el socket de Docker dentro de ningún contenedor.
 
 ## 4. Secretos y configuración
 
-- `secrets/` tiene permisos `700` (directorio) y `600` (archivos), y se monta como Docker Compose secrets en `/run/secrets` con estos nombres: `postgres_password`, `database_url`, `telegram_bot_token`, `deepseek_api_key`, `gemini_api_key`, `telethon_api_id`, `telethon_api_hash` y `grafo_token`.
+- `secrets/` tiene permisos `700` (directorio) y `600` (archivos), y se monta como Docker Compose secrets en `/run/secrets` con estos nombres: `postgres_password`, `database_url`, `telegram_bot_token`, `deepseek_api_key`, `gemini_api_key`, `telethon_api_id`, `telethon_api_hash`, `grafo_token` y `replicate_api_token` (este último opcional para el respaldo de transcripción de audio; si está vacío, opera solo Colab).
 - `postgres` usa `POSTGRES_PASSWORD_FILE=/run/secrets/postgres_password`.
 - `entrypoint.sh` exporta los secretos desde `/run/secrets` a variables de entorno sin imprimir valores ni pasarlos por argumentos; exige `DATABASE_URL` y falla si no está disponible.
 - `.env` y `app.env` del stack contienen **solo configuración no sensible** (interpolación de Compose, rutas, `HOME`, `HF_HOME`, `TESSDATA_PREFIX`, `DIANA_ESCALATION_LOG_PATH`, etc.). Los secretos no están en la imagen ni en el contexto de build (`Dockerfile.dockerignore` excluye `.env`, secretos, `runtime`, venvs, `.git`, tests y directorios de caché).
