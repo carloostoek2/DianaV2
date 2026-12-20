@@ -190,7 +190,7 @@ async def test_summary_shows_totals_trend_and_thresholds() -> None:
     assert "20/08 — 5 turnos · 1 vía rápida" in body
     assert "21/08 — 3 turnos" in body
     assert "🎚 Umbrales actuales:" in body
-    assert "Confianza para enviar sola: 0.90" in body
+    assert "Confianza para enviar sola: 0.80" in body
     assert "Confianza del clasificador: 0.70" in body
     assert 'Plantilla de saludo automático: "Holis 😁"' in body
     assert "Última medición: 21/08" in body
@@ -257,7 +257,7 @@ async def test_decisions_would_send_when_all_thresholds_met() -> None:
     assert "✅ Decisor: habría enviado sola" in body
     assert "Decisión real: aprobar (revisión de la dueña)" in body
     assert "Seguridad 0.95 · doctrina no aplica · naturalidad 0.80" in body
-    assert "Confianza 0.95 vs 0.90: ✅ cumple" in body
+    assert "Confianza 0.95 vs 0.80: ✅ cumple" in body
     assert "el interruptor maestro está apagado" in body
     assert 'Borrador generado: "Hola, ¿en qué te ayudo?"' in body
 

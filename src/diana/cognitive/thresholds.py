@@ -22,7 +22,7 @@ from typing import Final
 
 DEFAULT_AUTONOMOUS_THRESHOLDS: Final[Mapping[str, float]] = MappingProxyType(
     {
-        "safety_min": 0.9,
+        "safety_min": 0.8,
         "doctrine_min": 0.8,
         "naturalness_min": 0.7,
     }

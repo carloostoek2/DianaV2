@@ -298,7 +298,7 @@ class TestReadinessSnapshot:
         snap = asyncio.run(service.readiness_snapshot(None))
         assert snap["has_history"] is False
         assert snap["v"] == 1
-        assert snap["mins"]["safety_min"] == 0.9
+        assert snap["mins"]["safety_min"] == 0.8
 
     def test_unknown_or_inactive_vip_is_no_history(self) -> None:
         service, _, _ = _make_service([], [], FakeVipStore([]))

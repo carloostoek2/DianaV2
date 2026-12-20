@@ -483,7 +483,7 @@ def test_flag_sole_enablement_send_with_mode_supervised_is_intentional() -> None
 @pytest.mark.parametrize(
     "dim,value",
     [
-        ("safety", 0.89),
+        ("safety", 0.79),
         ("doctrine", 0.79),
         ("naturalness", 0.69),
     ],

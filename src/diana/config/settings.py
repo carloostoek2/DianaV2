@@ -297,7 +297,7 @@ class Settings(BaseSettings):
     trust_budget_initial: float = 0.2      # arranca bajo
     trust_budget_increment: float = 0.05   # sube lento (turno autónomo sin corrección)
     trust_budget_decrement: float = 0.2    # baja rápido (corrección del owner), asimétrico
-    trust_budget_threshold: float = 0.9    # umbral autoenvío por categoría (coincide con phatic_trust_min reservado L108)
+    trust_budget_threshold: float = 0.8    # umbral autoenvío por categoría (bajado de 0.9 a 0.8 por producto)
     trust_dispersion_high: float = 0.25    # 5.2: dispersión del EvaluationProfile que invalida autoenvío
     trust_trend_window_days: int = 14      # ventana "tendencia reciente" de la ficha (EA-06)
     # SPEC-EA-07: decremento del trust budget graduado por severidad de corrección.
@@ -321,10 +321,10 @@ class Settings(BaseSettings):
     # C6 puerta (aprobadas por producto, spec §8). Ventana de coincidencia.
     autonomy_window_days: int = 14
     # Umbral de confianza por (VIP, categoría) para recomendar (coincide con
-    # trust_budget_threshold; constante espejo del spec).
-    autonomy_confidence_min: float = 0.9
-    # Tasa de coincidencia mínima para recomendar (spec §8).
-    autonomy_match_rate_min: float = 0.95
+    # trust_budget_threshold; bajado de 0.9 a 0.8 por producto).
+    autonomy_confidence_min: float = 0.8
+    # Tasa de coincidencia mínima para recomendar (bajado de 0.95 a 0.8 por producto).
+    autonomy_match_rate_min: float = 0.8
 
     # Ops surface (Telegram process edge) — single-instance defaults.
     # health_host is loopback-only (SEC-HEALTH-01); no public bind via env.

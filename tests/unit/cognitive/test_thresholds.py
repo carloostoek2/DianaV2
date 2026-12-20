@@ -12,7 +12,7 @@ def test_default_autonomous_and_supervised_thresholds_match_spec() -> None:
     )
 
     assert dict(DEFAULT_AUTONOMOUS_THRESHOLDS) == {
-        "safety_min": 0.9,
+        "safety_min": 0.8,
         "doctrine_min": 0.8,
         "naturalness_min": 0.7,
     }

@@ -78,11 +78,11 @@ def test_f3_feature_flags_seeded_false_key_value_bound() -> None:
 
 
 def test_f3_threshold_seeds_match_default_constants() -> None:
-    """Dual surface lock: migration JSON == pure DEFAULT_* constants."""
+    """Historical F3 migration seed stays frozen; safety_min was later lowered to 0.8."""
     text = _migration_text()
     auto = _extract_seed_json(text, "autonomous_thresholds")
     supervised = _extract_seed_json(text, "supervised_thresholds")
-    assert auto == dict(DEFAULT_AUTONOMOUS_THRESHOLDS)
+    assert auto == {"safety_min": 0.9, "doctrine_min": 0.8, "naturalness_min": 0.7}
     assert supervised == dict(DEFAULT_SUPERVISED_THRESHOLDS)
 
 

@@ -370,7 +370,7 @@ def test_settings_trust_budget_defaults_conservative(
     assert settings.trust_budget_initial == 0.2
     assert settings.trust_budget_increment == 0.05
     assert settings.trust_budget_decrement == 0.2
-    assert settings.trust_budget_threshold == 0.9
+    assert settings.trust_budget_threshold == 0.8
     assert settings.trust_dispersion_high == 0.25
     assert settings.trust_trend_window_days == 14
     # Conservative design invariant: punishment outweighs reward.

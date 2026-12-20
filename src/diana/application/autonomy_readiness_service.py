@@ -4,9 +4,9 @@ SPEC-AUTONOMIA-CALIBRACION.md §5 C5/C6. Renders the owner's single view of
 "Camino a la autonomía" (global preparation, comparativas, per-VIP readiness)
 and evaluates the §8 recommendation gate:
 
-1. confianza del VIP ≥ 0.90 (por categoría; el botón es por VIP → se usa el
+1. confianza del VIP ≥ 0.80 (por categoría; el botón es por VIP → se usa el
    mejor trust_score del VIP),
-2. coincidencia global ≥ 95 % en la ventana,
+2. coincidencia global ≥ 80 % en la ventana,
 3. cero escalaciones por seguridad en la ventana.
 
 The activation button writes ``vips.auto_send`` (L2 of the existing double
@@ -101,8 +101,8 @@ class AutonomyReadinessService:
         trust: TrustBudgetReader,
         vips: VipStore,
         window_days: int = 14,
-        confidence_min: float = 0.9,
-        match_rate_min: float = 0.95,
+        confidence_min: float = 0.8,
+        match_rate_min: float = 0.8,
         recommendation_enabled: bool = False,
         clock: Any | None = None,
         autonomous_mins: Callable[[], tuple[float, float, float]] | None = None,
@@ -390,7 +390,8 @@ class AutonomyReadinessService:
             "💬 Comparativas y ⚖️ Por VIP: usa los botones de abajo.",
             "",
             "La activación solo es posible cuando se cumplen las tres "
-            "condiciones (confianza ≥ 0.90 · coincidencia ≥ 95 % · "
+            f"condiciones (confianza ≥ {self._confidence_min:.2f} · "
+            f"coincidencia ≥ {self._match_rate_min:.0%} · "
             "cero escalaciones de seguridad).",
         ]
         return "\n".join(lines)

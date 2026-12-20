@@ -38,7 +38,7 @@ __all__ = [
     "ShadowThresholds",
 ]
 
-_DEFAULT_TRUST_MIN = 0.90
+_DEFAULT_TRUST_MIN = 0.80
 _DEFAULT_CLASSIFIER_CONFIDENCE_MIN = 0.70
 _DRAFT_TEXT = "Holis 😁"
 _SUMMARY_DAYS = 7
