@@ -194,9 +194,16 @@ class ColabWhisperClient:
                     data=data,
                 )
             if resp.status_code != 200:
+                detail = ""
+                try:
+                    err_body = resp.json()
+                    if isinstance(err_body, dict) and err_body.get("error"):
+                        detail = str(err_body["error"])[:200]
+                except Exception:
+                    detail = (resp.text or "")[:200]
                 logger.warning(
                     "colab_whisper_transcribe_http_error",
-                    extra={"status_code": resp.status_code},
+                    extra={"status_code": resp.status_code, "detail": detail},
                 )
                 return None
             payload = resp.json()

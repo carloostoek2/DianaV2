@@ -25,10 +25,29 @@ TAILSCALE_HOSTNAME = os.environ.get("WHISPER_TS_HOSTNAME", "whisper-colab")
 
 print("== install ==", flush=True)
 subprocess.run(
-    "pip install -q fastapi uvicorn python-multipart faster-whisper",
+    "pip install -q fastapi uvicorn python-multipart faster-whisper numpy "
+    "nvidia-cublas-cu12 nvidia-cudnn-cu12",
     shell=True,
     check=True,
 )
+
+
+def _nvidia_lib_paths() -> list[str]:
+    """Return pip-installed CUDA 12 cuBLAS/cuDNN lib directories if present."""
+    import glob
+
+    dirs: list[str] = []
+    for pattern in (
+        "/usr/local/lib/python*/dist-packages/nvidia/cublas/lib",
+        "/usr/local/lib/python*/dist-packages/nvidia/cudnn/lib",
+        "/usr/local/lib/python*/site-packages/nvidia/cublas/lib",
+        "/usr/local/lib/python*/site-packages/nvidia/cudnn/lib",
+    ):
+        for match in sorted(glob.glob(pattern)):
+            if os.path.isdir(match) and match not in dirs:
+                dirs.append(match)
+    return dirs
+
 
 env = dict(
     os.environ,
@@ -37,6 +56,10 @@ env = dict(
     WHISPER_PORT="8000",
     HF_HUB_DISABLE_TELEMETRY="1",
 )
+nvidia_libs = _nvidia_lib_paths()
+if nvidia_libs:
+    existing_ld = env.get("LD_LIBRARY_PATH", "")
+    env["LD_LIBRARY_PATH"] = ":".join(nvidia_libs + ([existing_ld] if existing_ld else []))
 with open(LOG, "w") as log:
     proc = subprocess.Popen(
         [sys.executable, "/content/whisper_server.py"],

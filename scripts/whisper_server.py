@@ -13,10 +13,13 @@ from __future__ import annotations
 import hmac
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import threading
 import time
+
+import numpy as np
 
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
@@ -71,6 +74,16 @@ def _load() -> None:
         device = _detect_device()
         compute_type = _resolve_compute_type(device)
         model = WhisperModel(MODEL_NAME, device=device, compute_type=compute_type)
+        # Warmup with 1s of silence so /health only reports ready once real
+        # inference (cuBLAS/cuDNN/VAD) actually works on this runtime.
+        warmup = np.zeros(16000, dtype=np.float32)
+        warmup_segs, _ = model.transcribe(
+            warmup,
+            language="es",
+            beam_size=1,
+            vad_filter=True,
+        )
+        list(warmup_segs)
         M.update(model=model, device=device, compute_type=compute_type)
         STATE["loaded"] = True
         print(
@@ -110,6 +123,45 @@ def _safe_suffix(filename: str | None) -> str:
     if ext and _SAFE_SUFFIX_RE.match(ext):
         return ext.lower()
     return ".audio"
+
+
+def _decode_audio_ffmpeg(path: str) -> np.ndarray:
+    """Decode any audio container to 16 kHz mono float32 PCM via ffmpeg.
+
+    Bypasses PyAV (``av.open(..., metadata_errors="ignore")``), which breaks on
+    newer PyAV releases (e.g. PyAV 19.x) shipped with ``faster-whisper``.
+    """
+    max_seconds = MAX_AUDIO_SECONDS + 1.0
+    proc = subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            path,
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-t",
+            f"{max_seconds:.3f}",
+            "-f",
+            "f32le",
+            "-",
+        ],
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", errors="replace").strip()[-300:]
+        raise ValueError(f"no se pudo decodificar el audio: {err or 'ffmpeg falló'}")
+    if not proc.stdout:
+        raise ValueError("el audio no contiene muestras decodificables")
+    return np.frombuffer(proc.stdout, dtype=np.float32)
 
 
 def _error(msg: str, code: int = 400) -> JSONResponse:
@@ -160,24 +212,31 @@ def transcribe(
         with tempfile.NamedTemporaryFile(suffix=suffix) as tmp:
             tmp.write(data)
             tmp.flush()
-            with LOCK:
-                segments, info = model.transcribe(
-                    tmp.name,
-                    language=lang,
-                    beam_size=5,
-                    vad_filter=True,
+            audio_np = _decode_audio_ffmpeg(tmp.name)
+        decoded_duration = float(len(audio_np)) / 16000.0
+        if decoded_duration > MAX_AUDIO_SECONDS:
+            return _error(
+                f"audio dura más de {MAX_AUDIO_SECONDS:.0f} segundos",
+                413,
+            )
+        with LOCK:
+            segments, info = model.transcribe(
+                audio_np,
+                language=lang,
+                beam_size=5,
+                vad_filter=True,
+            )
+            duration = float(info.duration)
+            if duration > MAX_AUDIO_SECONDS:
+                return _error(
+                    f"audio dura más de {MAX_AUDIO_SECONDS:.0f} segundos",
+                    413,
                 )
-                duration = float(info.duration)
-                if duration > MAX_AUDIO_SECONDS:
-                    return _error(
-                        f"audio dura más de {MAX_AUDIO_SECONDS:.0f} segundos",
-                        413,
-                    )
-                text = " ".join(
-                    seg.text.strip()
-                    for seg in segments
-                    if getattr(seg, "text", None) and seg.text.strip()
-                ).strip()
+            text = " ".join(
+                seg.text.strip()
+                for seg in segments
+                if getattr(seg, "text", None) and seg.text.strip()
+            ).strip()
 
         _actividad()
         print(
