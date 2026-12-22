@@ -345,3 +345,131 @@ async def test_notify_draft_without_photo_never_sends_photo() -> None:
         )
     )
     bot.send_photo.assert_not_called()
+
+
+# --- Telegram 4096 limit: long VIP bursts must still reach the owner ---------
+
+
+def _utf16_len(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _visible_text(html_text: str) -> str:
+    import html
+    import re
+
+    return html.unescape(re.sub(r"<[^>]+>", "", html_text))
+
+
+@pytest.mark.asyncio
+async def test_notify_draft_long_burst_splits_and_buttons_land_on_last() -> None:
+    """A 13-message burst over 4096 chars must not make Telegram reject the DM.
+
+    Every chunk stays under Telegram's limit, the complete VIP context is
+    delivered across the chunks, and the actionable keyboard stays on the last
+    message returned as owner_message_id.
+    """
+    burst = "(el VIP envió 13 mensajes seguidos)\n" + "\n".join(
+        f"[{i}/13] FLOJO{i:02d} " + ("mensaje largo del vip " * 25)
+        for i in range(1, 14)
+    )
+    assert _utf16_len(burst) > 4096
+
+    ids = iter(range(100, 120))
+    bot = MagicMock()
+    bot.send_message = AsyncMock(
+        side_effect=lambda **_: SimpleNamespace(message_id=next(ids))
+    )
+    notifier = AiogramOwnerNotifier(bot, owner_telegram_id=999)
+    turn_id = uuid4()
+
+    mid = await notifier.notify_draft(
+        DraftNotification(
+            turn_id=turn_id,
+            chat_id=42,
+            vip_text=burst,
+            draft_text="Borrador cortito para el VIP",
+            reason="ok",
+            business_connection_id="bc",
+        )
+    )
+
+    calls = bot.send_message.await_args_list
+    assert len(calls) >= 2
+    assert mid == 100 + len(calls) - 1
+    for call in calls:
+        assert _utf16_len(call.kwargs["text"]) <= 4096
+    assert calls[-1].kwargs["reply_markup"] is not None
+    for call in calls[:-1]:
+        assert call.kwargs.get("reply_markup") is None
+    combined_visible = "\n".join(_visible_text(c.kwargs["text"]) for c in calls)
+    assert "FLOJO01" in combined_visible
+    assert "FLOJO13" in combined_visible
+    assert "Borrador cortito para el VIP" in combined_visible
+
+
+@pytest.mark.asyncio
+async def test_notify_escalation_long_vip_text_splits_with_buttons_on_last() -> None:
+    from diana.telegram.keyboards import parse_escalation_callback
+
+    huge = "inicio " + ("texto muy largo del vip " * 400) + " final"
+    assert _utf16_len(huge) > 4096
+    ids = iter(range(200, 220))
+    bot = MagicMock()
+    bot.send_message = AsyncMock(
+        side_effect=lambda **_: SimpleNamespace(message_id=next(ids))
+    )
+    notifier = AiogramOwnerNotifier(bot, owner_telegram_id=999)
+    turn_id = uuid4()
+    await notifier.notify_escalation(
+        EscalationNotification(
+            turn_id=turn_id,
+            chat_id=42,
+            reason="risk_high",
+            tipo="risk_high",
+            vip_text=huge,
+        )
+    )
+    calls = bot.send_message.await_args_list
+    assert len(calls) >= 2
+    for call in calls:
+        assert _utf16_len(call.kwargs["text"]) <= 4096
+    markup = calls[-1].kwargs["reply_markup"]
+    flat = [btn.callback_data for row in markup.inline_keyboard for btn in row]
+    assert {parse_escalation_callback(d)[0] for d in flat} == {"trace", "fp", "reply"}
+    body = "\n".join(c.kwargs["text"] for c in calls)
+    assert "inicio" in body and "final" in body
+
+
+@pytest.mark.asyncio
+async def test_notify_doctrine_long_vip_text_splits_with_keyboard_on_last() -> None:
+    from diana.application.ports import DoctrineNotification
+
+    huge = "pregunta " + ("contexto extenso del vip " * 400) + " cierre"
+    assert _utf16_len(huge) > 4096
+    ids = iter(range(300, 320))
+    bot = MagicMock()
+    bot.send_message = AsyncMock(
+        side_effect=lambda **_: SimpleNamespace(message_id=next(ids))
+    )
+    notifier = AiogramOwnerNotifier(bot, owner_telegram_id=999)
+    turn_id = uuid4()
+    await notifier.notify_doctrine(
+        DoctrineNotification(
+            turn_id=turn_id,
+            chat_id=42,
+            vip_text=huge,
+            draft_text="borrador",
+            evaluation_summary="",
+            reason="doctrine_not_found",
+            business_connection_id="bc",
+        )
+    )
+    calls = bot.send_message.await_args_list
+    assert len(calls) >= 2
+    for call in calls:
+        assert _utf16_len(call.kwargs["text"]) <= 4096
+    assert calls[-1].kwargs["reply_markup"] is not None
+    body = "\n".join(c.kwargs["text"] for c in calls)
+    assert "pregunta" in body and "cierre" in body
+    assert "borrador" in body

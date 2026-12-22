@@ -787,6 +787,46 @@ def test_render_uses_selected_versions_own_dims() -> None:
 # ---------------------------------------------------------------------------
 
 
+def test_format_draft_owner_text_long_vip_burst_stays_within_limit() -> None:
+    from diana.application.draft_variants import format_draft_owner_text
+
+    burst = "(el VIP envió 13 mensajes seguidos)\n" + "\n".join(
+        f"[{i}/13] " + ("contenido del burst " * 40) for i in range(1, 14)
+    )
+    body = format_draft_owner_text(
+        vip_name="Marian",
+        vip_text=burst,
+        draft_text="Borrador cortito",
+        reason="ok_for_human_review",
+        evaluation=None,
+        version_index=0,
+        version_count=1,
+    )
+    assert len(body.encode("utf-16-le")) // 2 <= 4096
+    assert "Borrador cortito" in body
+    assert "<b>[propuesta]</b>" in body
+    assert "<b>Motivo:</b>" in body
+
+
+def test_build_owner_draft_text_long_burst_stays_within_limit() -> None:
+    huge = "inicio " + ("mensaje del vip " * 500) + " final"
+    eval_dict = ensure_versions(
+        {}, draft_text="hola", reason="ok_for_human_review", vip_text=huge
+    )
+    rec = ApprovalRecord(
+        id=uuid4(),
+        turn_id=uuid4(),
+        chat_id=123,
+        business_connection_id="bc",
+        draft_text="hola",
+        evaluation=eval_dict,
+    )
+    body = build_owner_draft_text(rec, vip_name="Marian")
+    assert len(body.encode("utf-16-le")) // 2 <= 4096
+    assert "hola" in body
+    assert "Marian" in body
+
+
 def test_regen_hint_helpers_roundtrip() -> None:
     from diana.application.draft_variants import (
         REGEN_HINT_KEY,

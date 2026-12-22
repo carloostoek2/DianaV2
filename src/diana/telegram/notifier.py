@@ -15,7 +15,12 @@ from diana.application.ports import (
     LinkNotification,
 )
 from diana.application.escalation_labels import label_es_for_tipo
-from diana.application.draft_variants import format_draft_owner_text, read_versions
+from diana.application.draft_variants import (
+    OWNER_MESSAGE_SAFE_UTF16,
+    format_draft_owner_messages,
+    read_versions,
+    telegram_utf16_len,
+)
 from diana.telegram.keyboards import (
     doctrine_keyboard,
     draft_keyboard,
@@ -29,6 +34,41 @@ logger = logging.getLogger("diana.telegram")
 def _esc(text: str) -> str:
     """Escape text for Telegram HTML parse_mode."""
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _split_plain_text(
+    text: str, *, max_chars: int = OWNER_MESSAGE_SAFE_UTF16
+) -> list[str]:
+    """Split plain-text DM bodies under Telegram's 4096 limit.
+
+    Breaks preferably at newlines; no content is dropped. Short bodies come
+    back as a single-element list, so existing one-message flows are unchanged.
+    """
+    if telegram_utf16_len(text) <= max_chars:
+        return [text]
+    chunks: list[str] = []
+    remaining = text
+    while remaining:
+        if telegram_utf16_len(remaining) <= max_chars:
+            chunks.append(remaining)
+            break
+        lo, hi = 1, len(remaining) - 1
+        best = 0
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            if telegram_utf16_len(remaining[:mid]) <= max_chars:
+                best = mid
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        if best <= 0:
+            best = 1
+        part = remaining[:best]
+        newline = part.rfind("\n")
+        cut = newline + 1 if newline > 0 else best
+        chunks.append(remaining[:cut])
+        remaining = remaining[cut:]
+    return chunks
 
 
 class AiogramOwnerNotifier:
@@ -62,7 +102,7 @@ class AiogramOwnerNotifier:
         items = versions.get("items") or []
         selected = int(versions.get("selected") or 0)
         count = max(len(items), 1)
-        text = format_draft_owner_text(
+        messages = format_draft_owner_messages(
             vip_name=name,
             vip_text=payload.vip_text,
             draft_text=payload.draft_text,
@@ -117,9 +157,17 @@ class AiogramOwnerNotifier:
                         "audio_kind": payload.audio_kind,
                     },
                 )
+        # Long VIP bursts arrive as context chunks first; the actionable draft
+        # (with the keyboard) always goes last and fits under Telegram's limit.
+        for chunk in messages[:-1]:
+            await self._bot.send_message(
+                chat_id=self._owner_id,
+                text=chunk,
+                parse_mode="HTML",
+            )
         msg = await self._bot.send_message(
             chat_id=self._owner_id,
-            text=text,
+            text=messages[-1],
             reply_markup=draft_keyboard(
                 turn_id,
                 chat_id=payload.chat_id,
@@ -179,9 +227,12 @@ class AiogramOwnerNotifier:
         )
         if payload.vip_text:
             text += f"\nVIP: {payload.vip_text}"
+        chunks = _split_plain_text(text)
+        for chunk in chunks[:-1]:
+            await self._bot.send_message(chat_id=self._owner_id, text=chunk)
         await self._bot.send_message(
             chat_id=self._owner_id,
-            text=text,
+            text=chunks[-1],
             reply_markup=escalation_keyboard(payload.turn_id),
         )
 
@@ -223,9 +274,12 @@ class AiogramOwnerNotifier:
         markup = doctrine_keyboard(
             turn_id=payload.turn_id, has_proposal=bool(payload.proposed_rule)
         )
+        chunks = _split_plain_text(text)
+        for chunk in chunks[:-1]:
+            await self._bot.send_message(chat_id=self._owner_id, text=chunk)
         msg = await self._bot.send_message(
             chat_id=self._owner_id,
-            text=text,
+            text=chunks[-1],
             reply_markup=markup,
         )
         return int(msg.message_id)
@@ -249,7 +303,8 @@ class AiogramOwnerNotifier:
 
     async def notify_info(self, text: str, *, chat_id: int | None = None) -> None:
         _ = chat_id
-        await self._bot.send_message(chat_id=self._owner_id, text=text)
+        for chunk in _split_plain_text(text):
+            await self._bot.send_message(chat_id=self._owner_id, text=chunk)
 
 
 __all__ = ["AiogramOwnerNotifier"]

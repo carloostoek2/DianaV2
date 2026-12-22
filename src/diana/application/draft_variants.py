@@ -460,6 +460,89 @@ def _eval_float(value: Any) -> float | None:
         return None
 
 
+# Telegram caps a message at 4096 UTF-16 code units after entity parsing.
+# Leave margin for the status legends and progress labels written on top of
+# the draft DM by callbacks ("✅ Enviado", "Cancelado porque…", "Enviando 1/2").
+OWNER_MESSAGE_SAFE_UTF16 = 3800
+VIP_TEXT_TRUNCATED_MARKER = "… [texto recortado]"
+DRAFT_TEXT_TRUNCATED_MARKER = "… [borrador recortado]"
+
+
+def telegram_utf16_len(text: str) -> int:
+    """Length of ``text`` as Telegram measures it (UTF-16 code units)."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def escape_html(text: str) -> str:
+    """Escape text for Telegram HTML parse_mode."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _truncate_rendered(
+    text: str,
+    render_part: Callable[[str], str],
+    *,
+    marker: str,
+    max_chars: int,
+) -> str | None:
+    """Longest prefix of ``text`` whose rendered form fits, plus a marker.
+
+    Returns ``None`` when even the bare marker does not fit. The marker tells
+    the owner the body was shortened; the full VIP context travels in the
+    separate chunked DM built by :func:`format_draft_owner_messages`.
+    """
+    def candidate(prefix_len: int) -> str:
+        part = text[:prefix_len].rstrip()
+        if prefix_len < len(text):
+            part = f"{part}\n{marker}" if part else marker
+        return render_part(part)
+
+    best: str | None = None
+    lo, hi = 0, len(text)
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        rendered = candidate(mid)
+        if telegram_utf16_len(rendered) <= max_chars:
+            best = rendered
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return best
+
+
+def _render_draft_owner_html(
+    *,
+    vip_name: str,
+    vip_text: str,
+    draft_text: str,
+    localized: str,
+    eval_rows: list[str],
+    autonomy_block: str,
+    version_index: int,
+    version_count: int,
+) -> str:
+    header = (
+        f"<b>Propuesta de respuesta para {escape_html(vip_name)}</b>"
+        f" — <i>borrador {version_index + 1}/{version_count}</i>"
+    )
+    lines = [
+        header,
+        "",
+        "<b>[usuario]</b>",
+        escape_html(vip_text) or "",
+        "",
+        "<b>[propuesta]</b>",
+        escape_html(draft_text) or "",
+    ]
+    if localized:
+        lines += ["", f"<b>Motivo:</b> {escape_html(localized)}"]
+    if eval_rows:
+        lines += ["", "<b>Evaluación</b>", *eval_rows]
+    if autonomy_block:
+        lines += ["", "<b>Autonomía</b>", autonomy_block]
+    return "\n".join(lines)
+
+
 def format_draft_owner_text(
     *,
     vip_name: str,
@@ -469,6 +552,7 @@ def format_draft_owner_text(
     evaluation: dict[str, Any] | None,
     version_index: int,
     version_count: int,
+    max_chars: int | None = OWNER_MESSAGE_SAFE_UTF16,
 ) -> str:
     """HTML body for the owner draft DM (parse_mode="HTML").
 
@@ -476,36 +560,164 @@ def format_draft_owner_text(
     per-version items, ``_autonomy`` snapshot) so the first notify and the
     regen/nav/void re-renders are byte-identical for the same record. Legacy
     records with ``evaluation=None`` degrade to header + blocks only.
+
+    The result never exceeds ``max_chars`` UTF-16 code units, so a long VIP
+    burst can never make Telegram reject the draft DM. ``max_chars=None``
+    renders the unbounded body (used to detect overflow before splitting).
     """
-
-    def esc(s: str) -> str:
-        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
     effective_reason = reason or _selected_reason(evaluation)
     localized = localize_reason(effective_reason)
-
-    header = (
-        f"<b>Propuesta de respuesta para {esc(vip_name)}</b>"
-        f" — <i>borrador {version_index + 1}/{version_count}</i>"
-    )
-    lines = [
-        header,
-        "",
-        "<b>[usuario]</b>",
-        esc(vip_text) or "",
-        "",
-        "<b>[propuesta]</b>",
-        esc(draft_text) or "",
-    ]
-    if localized:
-        lines += ["", f"<b>Motivo:</b> {esc(localized)}"]
     eval_rows = _render_evaluation_rows(evaluation)
-    if eval_rows:
-        lines += ["", "<b>Evaluación</b>", *eval_rows]
     autonomy_block = _render_autonomy(evaluation)
-    if autonomy_block:
-        lines += ["", "<b>Autonomía</b>", autonomy_block]
-    return "\n".join(lines)
+
+    def build(
+        vt: str,
+        dt: str,
+        loc: str = localized,
+        rows: list[str] = eval_rows,
+        autonomy: str = autonomy_block,
+    ) -> str:
+        return _render_draft_owner_html(
+            vip_name=vip_name,
+            vip_text=vt,
+            draft_text=dt,
+            localized=loc,
+            eval_rows=rows,
+            autonomy_block=autonomy,
+            version_index=version_index,
+            version_count=version_count,
+        )
+
+    full = build(vip_text, draft_text)
+    if max_chars is None or telegram_utf16_len(full) <= max_chars:
+        return full
+
+    # 1) Shrink only the VIP text first — the draft and every evaluation
+    #    section stay intact. The full VIP context goes in separate messages.
+    if vip_text:
+        fitted = _truncate_rendered(
+            vip_text,
+            lambda part: build(part, draft_text),
+            marker=VIP_TEXT_TRUNCATED_MARKER,
+            max_chars=max_chars,
+        )
+        if fitted is not None:
+            return fitted
+
+    # 2) The fixed sections alone are too large for this VIP text. Drop it,
+    #    then shed optional sections (autonomy, evaluation) before touching
+    #    the draft, which is the actionable content.
+    empty_vip = build("", draft_text)
+    if telegram_utf16_len(empty_vip) <= max_chars:
+        return empty_vip
+    without_autonomy = build("", draft_text, autonomy="")
+    if telegram_utf16_len(without_autonomy) <= max_chars:
+        return without_autonomy
+    if draft_text:
+        fitted = _truncate_rendered(
+            draft_text,
+            lambda part: build("", part, autonomy=""),
+            marker=DRAFT_TEXT_TRUNCATED_MARKER,
+            max_chars=max_chars,
+        )
+        if fitted is not None:
+            return fitted
+    without_eval = build("", "", rows=[], autonomy="")
+    if telegram_utf16_len(without_eval) <= max_chars:
+        return without_eval
+    if localized:
+        fitted = _truncate_rendered(
+            localized,
+            lambda part: build("", "", loc=part, rows=[], autonomy=""),
+            marker=VIP_TEXT_TRUNCATED_MARKER,
+            max_chars=max_chars,
+        )
+        if fitted is not None:
+            return fitted
+    return build("", "", loc="", rows=[], autonomy="")
+
+
+def _split_escaped_html_chunks(
+    text: str,
+    *,
+    first_prefix: str,
+    rest_prefix: str,
+    max_chars: int,
+) -> list[str]:
+    """Split plain ``text`` into HTML-escaped chunks, each within ``max_chars``.
+
+    Breaks preferably at newlines, then at the largest prefix that fits. No
+    character of ``text`` is dropped.
+    """
+    chunks: list[str] = []
+    remaining = text
+    prefix = first_prefix
+    while remaining:
+        if telegram_utf16_len(prefix + escape_html(remaining)) <= max_chars:
+            chunks.append(prefix + escape_html(remaining))
+            break
+        lo, hi = 1, len(remaining) - 1
+        best = 0
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            if telegram_utf16_len(prefix + escape_html(remaining[:mid])) <= max_chars:
+                best = mid
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        if best <= 0:
+            if prefix:
+                prefix = ""
+                continue
+            best = 1
+        part = remaining[:best]
+        newline = part.rfind("\n")
+        cut = newline + 1 if newline > 0 else best
+        chunks.append(prefix + escape_html(remaining[:cut]))
+        remaining = remaining[cut:]
+        prefix = rest_prefix
+    return chunks
+
+
+def format_draft_owner_messages(
+    *,
+    vip_name: str,
+    vip_text: str,
+    draft_text: str,
+    reason: str,
+    evaluation: dict[str, Any] | None,
+    version_index: int,
+    version_count: int,
+) -> list[str]:
+    """All HTML DMs needed to deliver one draft to the owner.
+
+    Short bodies stay a single message (byte-identical to the historical
+    format). When the VIP burst overflows Telegram's limit, the complete VIP
+    text is sent first as chunked context messages and the actionable draft
+    (with the keyboard) travels last, already bounded.
+    """
+    kwargs = {
+        "vip_name": vip_name,
+        "vip_text": vip_text,
+        "draft_text": draft_text,
+        "reason": reason,
+        "evaluation": evaluation,
+        "version_index": version_index,
+        "version_count": version_count,
+    }
+    full = format_draft_owner_text(**kwargs, max_chars=None)
+    if telegram_utf16_len(full) <= OWNER_MESSAGE_SAFE_UTF16:
+        return [full]
+    main = format_draft_owner_text(**kwargs, max_chars=OWNER_MESSAGE_SAFE_UTF16)
+    context: list[str] = []
+    if vip_text:
+        context = _split_escaped_html_chunks(
+            vip_text,
+            first_prefix="📩 <b>Mensaje del VIP (completo)</b>\n\n",
+            rest_prefix="📩 <b>Mensaje del VIP (continuación)</b>\n\n",
+            max_chars=OWNER_MESSAGE_SAFE_UTF16,
+        )
+    return [*context, main]
 
 
 def _selected_reason(evaluation: dict[str, Any] | None) -> str:
@@ -1191,6 +1403,10 @@ __all__ = [
     "build_owner_draft_text",
     "ensure_versions",
     "format_draft_owner_text",
+    "format_draft_owner_messages",
+    "escape_html",
+    "telegram_utf16_len",
+    "OWNER_MESSAGE_SAFE_UTF16",
     "localize_reason",
     "read_versions",
     "resolve_vip_display_name",
