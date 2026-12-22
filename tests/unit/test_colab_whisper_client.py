@@ -16,6 +16,7 @@ def _make_client(
     handler,
     *,
     start_wait_s: float = 30.0,
+    max_start_wait_s: float | None = None,
     poll_interval_s: float = 5.0,
     down_grace_s: float = 15.0,
     sleep=None,
@@ -31,6 +32,8 @@ def _make_client(
         "down_grace_s": down_grace_s,
         "transport": httpx.MockTransport(handler),
     }
+    if max_start_wait_s is not None:
+        kwargs["max_start_wait_s"] = max_start_wait_s
     if sleep is not None:
         kwargs["sleep"] = sleep
     if clock is not None:
@@ -177,6 +180,85 @@ async def test_ensure_ready_polls_until_healthy(tmp_path: Path) -> None:
     assert await client.ensure_ready(can_fallback=False) is True
     assert (tmp_path / "start_request").exists()
     assert health_calls[0] == 3
+
+
+@pytest.mark.asyncio
+async def test_ensure_ready_extends_wait_while_daemon_is_starting(
+    tmp_path: Path,
+) -> None:
+    """Un arranque en frío real tarda ~200 s: no se corta al vencer el plazo blando."""
+    (tmp_path / "url.txt").write_text("https://colab.example.com", encoding="utf-8")
+    (tmp_path / "state").write_text("starting", encoding="utf-8")
+
+    now = [0.0]
+
+    async def fake_sleep(dt: float) -> None:
+        now[0] += dt
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if now[0] >= 45.0:
+            return httpx.Response(200, json={"ok": True, "model_loaded": True})
+        return httpx.Response(503)
+
+    client = _make_client(
+        tmp_path,
+        handler,
+        start_wait_s=30.0,
+        max_start_wait_s=90.0,
+        poll_interval_s=5.0,
+        sleep=fake_sleep,
+        clock=lambda: now[0],
+    )
+    assert await client.ensure_ready(can_fallback=False) is True
+    assert now[0] >= 45.0
+
+
+@pytest.mark.asyncio
+async def test_ensure_ready_hard_cap_stops_starting_forever(tmp_path: Path) -> None:
+    (tmp_path / "url.txt").write_text("https://colab.example.com", encoding="utf-8")
+    (tmp_path / "state").write_text("starting", encoding="utf-8")
+
+    now = [0.0]
+
+    async def fake_sleep(dt: float) -> None:
+        now[0] += dt
+
+    client = _make_client(
+        tmp_path,
+        lambda req: httpx.Response(503),
+        start_wait_s=10.0,
+        max_start_wait_s=25.0,
+        poll_interval_s=5.0,
+        sleep=fake_sleep,
+        clock=lambda: now[0],
+    )
+    assert await client.ensure_ready(can_fallback=False) is False
+    assert now[0] == 25.0
+
+
+@pytest.mark.asyncio
+async def test_ensure_ready_respects_soft_wait_when_not_starting(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "url.txt").write_text("https://colab.example.com", encoding="utf-8")
+    (tmp_path / "state").write_text("up", encoding="utf-8")
+
+    now = [0.0]
+
+    async def fake_sleep(dt: float) -> None:
+        now[0] += dt
+
+    client = _make_client(
+        tmp_path,
+        lambda req: httpx.Response(503),
+        start_wait_s=10.0,
+        max_start_wait_s=90.0,
+        poll_interval_s=5.0,
+        sleep=fake_sleep,
+        clock=lambda: now[0],
+    )
+    assert await client.ensure_ready(can_fallback=False) is False
+    assert now[0] == 10.0
 
 
 @pytest.mark.asyncio

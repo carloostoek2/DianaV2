@@ -38,6 +38,7 @@ class ColabWhisperClient:
         start_request_file: str | Path,
         state_file: str | Path,
         start_wait_s: float = 120.0,
+        max_start_wait_s: float | None = None,
         poll_interval_s: float = 5.0,
         down_grace_s: float = 15.0,
         health_timeout_s: float = 3.0,
@@ -52,6 +53,11 @@ class ColabWhisperClient:
         self._start_request_file = Path(start_request_file)
         self._state_file = Path(state_file)
         self._start_wait_s = float(start_wait_s)
+        # El arranque en frío (crear sesión Colab, instalar faster-whisper,
+        # liberar la GPU compartida) puede pasar de los ~210 s; mientras el
+        # daemon diga ``starting`` se espera hasta este tope duro.
+        hard_cap_s = 480.0 if max_start_wait_s is None else float(max_start_wait_s)
+        self._max_start_wait_s = max(self._start_wait_s, hard_cap_s)
         self._poll_interval_s = float(poll_interval_s)
         self._down_grace_s = float(down_grace_s)
         self._health_timeout_s = float(health_timeout_s)
@@ -150,13 +156,18 @@ class ColabWhisperClient:
             if not can_fallback and state == "cooldown":
                 logger.warning("colab_whisper_cooldown_no_fallback")
                 return False
-            if elapsed >= self._start_wait_s:
+            deadline_s = (
+                self._max_start_wait_s
+                if state == "starting"
+                else self._start_wait_s
+            )
+            if elapsed >= deadline_s:
                 logger.info(
                     "colab_whisper_start_timeout",
                     extra={"state": state, "elapsed_s": round(elapsed, 2)},
                 )
                 return False
-            remaining = max(0.0, self._start_wait_s - elapsed)
+            remaining = max(0.0, deadline_s - elapsed)
             await self._sleep(min(interval, remaining))
             if await self.health():
                 logger.info(

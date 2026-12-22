@@ -1296,7 +1296,8 @@ business_message (solo VIP y Atención) con voice / audio / video_note + flag ON
   → AudioTranscriptionService (backend: auto | colab | replicate; idioma default: auto):
       1. ColabWhisperClient (primario): verifica GET /health real (no solo archivo state).
          Si está dormido toca /home/ubuntu/whisper-colab/start_request → whisper-ondemand.service
-         arranca scripts/arrancar_whisper.sh (state=starting, espera hasta AUDIO_COLAB_START_WAIT_S=210s).
+         arranca scripts/arrancar_whisper.sh (state=starting; espera hasta AUDIO_COLAB_START_WAIT_S=210s y,
+         mientras el daemon siga en starting, extiende hasta AUDIO_COLAB_START_MAX_WAIT_S=480s).
          El servidor en Colab (scripts/whisper_server.py, faster-whisper medium) decodifica con ffmpeg
          (sin depender de PyAV), carga librerías CUDA 12 (nvidia-cublas-cu12 / nvidia-cudnn-cu12), ejecuta
          un warmup silencioso de 1s antes de reportar model_loaded=true y se expone por Tailscale

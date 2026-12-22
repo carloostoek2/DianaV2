@@ -665,6 +665,7 @@ def build_app(
         start_request_file=settings.audio_colab_start_request_file,
         state_file=settings.audio_colab_state_file,
         start_wait_s=settings.audio_colab_start_wait_s,
+        max_start_wait_s=settings.audio_colab_start_max_wait_s,
         poll_interval_s=settings.audio_colab_poll_interval_s,
         down_grace_s=settings.audio_colab_down_grace_s,
         health_timeout_s=settings.audio_colab_health_timeout_s,
