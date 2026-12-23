@@ -92,7 +92,7 @@ async def test_notify_escalation_sends_dm() -> None:
     bot.send_message.assert_awaited_once()
 
 @pytest.mark.asyncio
-async def test_notify_escalation_includes_spanish_label() -> None:
+async def test_notify_escalation_uses_vip_name_and_readable_reason() -> None:
     bot = MagicMock()
     bot.send_message = AsyncMock(return_value=SimpleNamespace(message_id=1))
     notifier = AiogramOwnerNotifier(bot, owner_telegram_id=999)
@@ -104,16 +104,52 @@ async def test_notify_escalation_includes_spanish_label() -> None:
             reason="frustracion_directa",
             tipo="frustracion_directa",
             vip_text="estoy molesta",
+            vip_display_name="María",
         )
     )
     kwargs = bot.send_message.await_args.kwargs
     body = kwargs["text"]
-    assert "Escalación:" in body
+    assert "Escalación" in body
+    assert "María" in body
+    assert "Motivo:" in body
     assert "Frustración directa (VIP molesta)" in body
-    assert "[frustracion_directa]" in body
-    assert "chat=42" in body
-    assert "VIP: estoy molesta" in body
-    assert str(turn_id) in body
+    assert "estoy molesta" in body
+    # No raw UUIDs, chat ids, or machine tokens in the owner-facing DM.
+    assert str(turn_id) not in body
+    assert "chat=" not in body
+    assert "turn=" not in body
+    assert "reason=" not in body
+    assert "frustracion_directa" not in body
+
+
+@pytest.mark.asyncio
+async def test_notify_doctrine_uses_vip_name_and_readable_reason() -> None:
+    from diana.application.ports import DoctrineNotification
+
+    bot = MagicMock()
+    bot.send_message = AsyncMock(return_value=SimpleNamespace(message_id=11))
+    notifier = AiogramOwnerNotifier(bot, owner_telegram_id=999)
+    turn_id = uuid4()
+    await notifier.notify_doctrine(
+        DoctrineNotification(
+            turn_id=turn_id,
+            chat_id=42,
+            vip_text="¿Hay descuento por volumen?",
+            draft_text="borrador",
+            evaluation_summary="",
+            reason="doctrine_not_found",
+            business_connection_id="bc",
+            vip_display_name="María",
+        )
+    )
+    text = bot.send_message.await_args.kwargs["text"]
+    assert "Consulta de doctrina" in text
+    assert "María" in text
+    assert "Motivo:" in text
+    assert "regla de negocio" in text.lower()
+    assert str(turn_id) not in text
+    assert "Chat:" not in text
+    assert "doctrine_not_found" not in text
 
 
 def test_escalation_callback_encode_parse_roundtrip() -> None:

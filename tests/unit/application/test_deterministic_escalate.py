@@ -82,6 +82,7 @@ async def test_deterministic_escalate_stores_event_and_notifies(
         business_connection_id="bc-1",
         message_id=11,
         keywords_hit=["prohibida"],
+        vip_display_name="Janet",
     )
     assert g["escalations"].events
     ev = g["escalations"].events[0]
@@ -93,6 +94,7 @@ async def test_deterministic_escalate_stores_event_and_notifies(
     payload = g["notifier"].escalations[0]
     assert payload.turn_id == turn_id
     assert payload.chat_id == 42
+    assert payload.vip_display_name == "Janet"
 
 
 @pytest.mark.asyncio

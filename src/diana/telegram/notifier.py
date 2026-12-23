@@ -14,7 +14,10 @@ from diana.application.ports import (
     EscalationNotification,
     LinkNotification,
 )
-from diana.application.escalation_labels import label_es_for_tipo
+from diana.application.escalation_labels import (
+    localize_doctrine_reason,
+    localize_escalation_reason,
+)
 from diana.application.draft_variants import (
     OWNER_MESSAGE_SAFE_UTF16,
     format_draft_owner_messages,
@@ -219,14 +222,15 @@ class AiogramOwnerNotifier:
         )
 
     async def notify_escalation(self, payload: EscalationNotification) -> None:
-        label = label_es_for_tipo(payload.tipo)
-        text = (
-            f"Escalación: {label} [{payload.tipo}] turn={payload.turn_id}\n"
-            f"chat={payload.chat_id}\n"
-            f"reason={payload.reason}"
-        )
+        name = await self._vip_name(payload.vip_display_name, payload.chat_id)
+        reason = localize_escalation_reason(payload.reason, payload.tipo)
+        lines = [
+            f"🚨 Escalación — {name}",
+            f"📌 Motivo: {reason}",
+        ]
         if payload.vip_text:
-            text += f"\nVIP: {payload.vip_text}"
+            lines += ["", "📩 Mensaje recibido:", payload.vip_text]
+        text = "\n".join(lines)
         chunks = _split_plain_text(text)
         for chunk in chunks[:-1]:
             await self._bot.send_message(chat_id=self._owner_id, text=chunk)
@@ -244,10 +248,11 @@ class AiogramOwnerNotifier:
         "Propuesta del sistema" block (rule + suggested reply) as a SUGGESTION
         only — the owner decides; then the action buttons.
         """
+        name = await self._vip_name(payload.vip_display_name, payload.chat_id)
+        reason = localize_doctrine_reason(payload.reason)
         text = (
-            f"🧭 Consulta de doctrina — turno {payload.turn_id}\n"
-            f"Chat: {payload.chat_id}\n"
-            f"Motivo: {payload.reason}\n\n"
+            f"🧭 Consulta de doctrina — {name}\n"
+            f"📌 Motivo: {reason}\n\n"
             "📩 Mensaje original (contexto):\n"
             f"{payload.vip_text or '(sin texto)'}"
         )

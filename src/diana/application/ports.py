@@ -158,6 +158,7 @@ class EscalationNotification(BaseModel):
     vip_text: str | None = None
     tipo: str = "semantica"
     business_connection_id: str | None = None
+    vip_display_name: str | None = None
 
 
 class LinkEventRecord(BaseModel):
@@ -196,6 +197,7 @@ class DoctrineNotification(BaseModel):
     proposed_rule: str | None = None
     proposed_reply: str | None = None
     proposal_source: str | None = None
+    vip_display_name: str | None = None
 
 
 @runtime_checkable
@@ -218,6 +220,7 @@ class GrayZoneQueryView(Protocol):
     proposed_rule: str | None = None
     proposed_reply: str | None = None
     proposal_source: str | None = None
+    vip_display_name: str | None = None
 
 
 @runtime_checkable

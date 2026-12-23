@@ -268,6 +268,7 @@ async def test_frozen_vip_with_open_query_sends_reminder() -> None:
     assert payload.turn_id == turn_id
     assert payload.chat_id == 42
     assert payload.reason == "recordatorio_zona_gris"
+    assert payload.vip_display_name == "Vip"
 
 
 @pytest.mark.asyncio
@@ -449,6 +450,7 @@ async def test_atencion_frozen_chat_drops_with_general_mode() -> None:
     assert payload.turn_id == query.turn_id
     assert payload.chat_id == 42
     assert payload.reason == "recordatorio_zona_gris"
+    assert payload.vip_display_name == "U"
 
 
 @pytest.mark.asyncio

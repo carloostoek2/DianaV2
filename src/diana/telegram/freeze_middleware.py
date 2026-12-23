@@ -161,6 +161,7 @@ class FreezeCheckMiddleware(BaseMiddleware):
             evaluation_summary="",
             reason="recordatorio_zona_gris",
             business_connection_id=getattr(event, "business_connection_id", None),
+            vip_display_name=getattr(vip_record, "display_name", None),
             # FEATURE_GRAY_ZONE_PROPOSAL_ENABLED: re-send the persisted proposal
             # so the owner can still adopt it from the reminder (dp: callback).
             proposed_rule=getattr(query, "proposed_rule", None),
@@ -257,6 +258,7 @@ class FreezeCheckMiddleware(BaseMiddleware):
         if last is not None and now - last < self._reminder_ttl:
             return
 
+        from_user = getattr(event, "from_user", None)
         payload = DoctrineNotification(
             turn_id=query.turn_id,
             chat_id=chat_id,
@@ -265,6 +267,7 @@ class FreezeCheckMiddleware(BaseMiddleware):
             evaluation_summary="",
             reason="recordatorio_zona_gris",
             business_connection_id=getattr(event, "business_connection_id", None),
+            vip_display_name=getattr(from_user, "full_name", None) or None,
         )
         try:
             await self._notifier.notify_doctrine(payload)

@@ -92,6 +92,7 @@ async def handle_deterministic_escalation(
     history: MessageHistoryWriter | None = None,
     history_gate: Callable[[int], bool] | None = None,
     channel_type: str = "vip",
+    vip_display_name: str | None = None,
 ) -> UUID:
     """Create an escalated turn without CognitiveDirector or LLM.
 
@@ -136,6 +137,7 @@ async def handle_deterministic_escalation(
             vip_text=text,
             tipo=tipo,
             business_connection_id=business_connection_id,
+            vip_display_name=vip_display_name,
         )
     )
     await escalations.mark_notified(turn_id)
@@ -170,6 +172,7 @@ async def handle_deterministic_template_escalate(
     history: MessageHistoryWriter | None = None,
     history_gate: Callable[[int], bool] | None = None,
     channel_type: str = "vip",
+    vip_display_name: str | None = None,
 ) -> UUID:
     """Deliver fixed VIP product template (if business connection present), then escalate.
 
@@ -257,6 +260,7 @@ async def handle_deterministic_template_escalate(
             vip_text=text,
             tipo=tipo,
             business_connection_id=business_connection_id,
+            vip_display_name=vip_display_name,
         )
     )
     await escalations.mark_notified(turn_id)

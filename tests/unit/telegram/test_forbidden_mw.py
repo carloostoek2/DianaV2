@@ -127,6 +127,7 @@ async def test_forbidden_match_escalates_without_handler() -> None:
     handler.assert_not_awaited()
     assert g["escalations"].events
     assert g["notifier"].escalations
+    assert g["notifier"].escalations[0].vip_display_name == "Vip"
     assert g["actuator"].send_count() == 0
     turns = list(g["turns"]._turns.values())  # noqa: SLF001
     escalated = [t for t in turns if t.status == "escalated"]

@@ -1242,6 +1242,38 @@ async def test_send_doctrine_query_success(admin_graph: dict) -> None:
 
 
 @pytest.mark.asyncio
+async def test_notify_escalation_includes_vip_display_name(admin_graph: dict) -> None:
+    g = admin_graph
+    vip = await g["vip_store"].add(42, display_name="Maru")
+    turn = await g["coordinator"].begin_turn(chat_id=42)
+    decision = Decision(
+        action="escalate",
+        reason="risk_high",
+        evaluation=_eval(),
+        draft_text="",
+    )
+    await g["admin"].notify_escalation(
+        _incoming(turn.id, vip_id=vip.id), decision, turn.id
+    )
+    assert g["notifier"].escalations[0].vip_display_name == "Maru"
+
+
+@pytest.mark.asyncio
+async def test_send_doctrine_query_includes_vip_display_name(admin_graph: dict) -> None:
+    g = admin_graph
+    vip = await g["vip_store"].add(42, display_name="Maru")
+    turn = await g["coordinator"].begin_turn(chat_id=42)
+    d = _decision(action="consult_doctrine", draft="doctrine draft")
+    await g["admin"].send_doctrine_query(
+        _incoming(turn.id, vip_id=vip.id),
+        d,
+        turn.id,
+        _make_query_view(query_id=uuid4()),
+    )
+    assert g["notifier"].doctrines[0].vip_display_name == "Maru"
+
+
+@pytest.mark.asyncio
 async def test_send_doctrine_query_missing_bc_raises(admin_graph: dict) -> None:
     """Missing business_connection_id should raise ValueError."""
     g = admin_graph

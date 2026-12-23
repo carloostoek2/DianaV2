@@ -699,6 +699,20 @@ class AdminService:
         """Thin wrapper for operator/info notifications (e.g. Analyst schema fail)."""
         await self._notifier.notify_info(text, chat_id=chat_id)
 
+    async def _safe_vip_display_name(
+        self, vip_id: UUID | None, chat_id: int
+    ) -> str | None:
+        """Best-effort VIP name for owner notifications; never blocks the DM."""
+        try:
+            return await self.resolve_vip_display_name(vip_id, chat_id)
+        except Exception:
+            log_swallowed(
+                logger,
+                "vip_display_name_lookup_failed",
+                chat_id=chat_id,
+            )
+            return None
+
     async def notify_escalation(
         self,
         turn: IncomingTurn,
@@ -721,6 +735,9 @@ class AdminService:
                 vip_text=turn.text,
                 tipo=tipo,
                 business_connection_id=turn.business_connection_id,
+                vip_display_name=await self._safe_vip_display_name(
+                    turn.vip_id, turn.chat_id
+                ),
             )
         )
         await self._escalations.mark_notified(turn_id)
@@ -788,6 +805,7 @@ class AdminService:
                 "escalate_doctrine",
             ]
 
+        vip_name = await self._safe_vip_display_name(turn.vip_id, turn.chat_id)
         try:
             owner_mid = await self._notifier.notify_doctrine(
                 DoctrineNotification(
@@ -796,6 +814,7 @@ class AdminService:
                     vip_text=turn.text,
                     draft_text=draft,
                     reason=reason,
+                    vip_display_name=vip_name,
                     evaluation_summary=_eval_summary(
                         decision,
                         doctrine_relevant=_resolve_doctrine_relevant(

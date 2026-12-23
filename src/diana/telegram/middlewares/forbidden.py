@@ -200,11 +200,22 @@ class ForbiddenKeywordsMiddleware(BaseMiddleware):
             except ValueError:
                 vip_id = None
 
-        # Resolve VIP by telegram user when Auth has not set vip_id yet.
-        if vip_id is None and self._vips is not None and user is not None:
-            rec = await self._vips.get_by_telegram_user_id(user.id)
-            if rec is not None:
-                vip_id = rec.id
+        # Resolve VIP record once: used for vip_id and for the owner-facing name.
+        vip_record = data.get("_vip_record")
+        if vip_record is None and self._vips is not None and user is not None:
+            try:
+                vip_record = await self._vips.get_by_telegram_user_id(user.id)
+            except Exception:
+                logger.exception(
+                    "forbidden_vip_lookup_failed",
+                    extra={"telegram_user_id": user.id},
+                )
+                vip_record = None
+        if vip_id is None and vip_record is not None:
+            vip_id = getattr(vip_record, "id", None)
+        vip_display_name = getattr(vip_record, "display_name", None)
+        if not vip_display_name and user is not None:
+            vip_display_name = getattr(user, "full_name", None) or None
 
         if j4 is not None:
             await handle_deterministic_escalation(
@@ -221,6 +232,7 @@ class ForbiddenKeywordsMiddleware(BaseMiddleware):
                 history=self._history,
                 history_gate=self._history_gate,
                 channel_type="atencion" if is_atencion_general else "vip",
+                vip_display_name=vip_display_name,
             )
             logger.info(
                 "j4_short_circuit",
@@ -246,6 +258,7 @@ class ForbiddenKeywordsMiddleware(BaseMiddleware):
             history=self._history,
             history_gate=self._history_gate,
             channel_type="atencion" if is_atencion_general else "vip",
+            vip_display_name=vip_display_name,
         )
         logger.info(
             "forbidden_short_circuit",
