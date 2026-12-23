@@ -551,7 +551,7 @@ Desde el 2026-12-17 Diana corre en producción en contenedores Docker dentro del
 
 - El bot corre como un solo proceso activo (`dianav2-bot`); no se escala a varias réplicas.
 - La base local tiene los datos restaurados desde Supabase (38 tablas, migraciones al head `039_vip_links`) y respaldos automáticos diarios.
-- Los despliegues se versionan con `deploy.sh` y pueden dispararse automáticamente al hacer push a `main`; las migraciones son one-way.
+- Los despliegues se versionan con `deploy.sh` y pueden dispararse automáticamente al mergear el PR de release a `main`; las migraciones son one-way.
 - La operación diaria, las reglas de seguridad, los respaldos y las validaciones están en [docs/CONTENEDORES.md](docs/CONTENEDORES.md).
 
 ---
