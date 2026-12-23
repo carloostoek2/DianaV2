@@ -136,7 +136,7 @@ Un push a `main` de `carloostoek2/DianaV2` dispara el webhook de GitHub → Komo
 4. Omite build duplicado si el mismo `HEAD` ya se desplegó.
 5. Ejecuta `deploy.sh dianav2` y notifica el resultado por Telegram.
 
-Para pausar el auto-deploy de `dianav2`, edita `ENABLED_STACKS` en `/home/ubuntu/stacks/scripts/autodeploy.conf`. **Cada cambio se commitea y se pushea a `main`**; el push dispara el autodeploy a producción, así que deja el repo limpio antes de empujar.
+Para pausar el auto-deploy de `dianav2`, edita `ENABLED_STACKS` en `/home/ubuntu/stacks/scripts/autodeploy.conf`. **Los cambios entran por PR a `dev` y llegan a `main` con el PR de release `dev` → `main`** (ver `/home/ubuntu/stacks/FLUJO_RAMAS.md`); ese merge dispara el autodeploy a producción, así que deja el repo limpio antes de empujar.
 
 ## 7. Respaldos y restauración
 

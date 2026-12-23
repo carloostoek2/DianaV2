@@ -1,4 +1,22 @@
 
+## Flujo de ramas (obligatorio)
+
+Doc completo: `/home/ubuntu/stacks/FLUJO_RAMAS.md`.
+
+- `dev` es la rama de integración. Cada cambio va en su propia rama desde `dev`
+  (`feat/…`, `fix/…`, `docs/…`, `chore/…`, `refactor/…`), commit convencional,
+  push de ESA rama y PR contra `dev` (squash merge).
+- Prohibido pushear directo a `dev` o a `main`: GitHub lo rechaza (rama protegida)
+  y el hook local `pre-push` lo bloquea. No trabajes en `main`.
+- `main` es producción: solo entra por PR `dev` → `main` (release, merge commit);
+  ese merge dispara el auto-deploy. Hotfix: rama desde `main`, PR a `main`, y
+  back-merge a `dev`.
+- Antes de mergear un PR: CI verde y revisión registrada en el PR con veredicto
+  (en Claude Code, `/revisar-pr`). Herramientas: `scripts/nueva-rama.sh`,
+  `scripts/cerrar-pr.sh` en `/home/ubuntu/stacks/scripts/`.
+
+---
+
 AGENTS.md — Límites de módulo y flujos vivos (v1.3)
 
 Diana Business Bot / Sistema de Automatización de Chats VIP
@@ -62,7 +80,7 @@ Desde el corte del 2026-12-17, Diana corre en producción en contenedores Docker
 - **Prohibiciones:** nunca ejecutes `docker compose down`, `docker compose down -v`, `docker volume rm`, `docker rm -f` ni `prune`; no borres volúmenes, bases, respaldos ni archivos de datos. No modifiques producción sin aprobación explícita.
 - **Secretos:** nunca leas, imprimas, copies ni cites valores de `.env`, `app.env` ni `secrets/*`; no los pongas en reportes, logs, commits, issues ni prompts externos. Los secretos viven en `/run/secrets` y los exporta `entrypoint.sh`; `.env` y `app.env` son solo configuración no sensible.
 - **Instancia única:** Diana corre como un solo proceso activo (`dianav2-bot`). No escales réplicas, no levantes un segundo bot/contenedor y no ejecutes a la vez el contenedor y el bot/cron del host (doble polling/escritura). Ver `docs/OPS_SINGLE_INSTANCE.md`.
-- **Despliegue y auto-deploy:** `/home/ubuntu/stacks/scripts/deploy.sh dianav2 [--tag <versión>] [--skip-build] [--dry-run]` requiere aprobación; respalda la DB, construye con tag, levanta sin `down`, valida salud/smoke y hace rollback a `.last_successful_tag`. Cada cambio se commitea y se pushea a `main`; el push dispara GitHub → Komodo → `autodeploy.sh dianav2` → `deploy.sh`. Si hay cambios locales sin commit en archivos versionados, el autodeploy aborta, así que deja el repo limpio antes de empujar. Las migraciones Alembic son one-way: el rollback restaura la imagen, no el esquema ni los datos. Pausa el auto-deploy editando `ENABLED_STACKS` en `/home/ubuntu/stacks/scripts/autodeploy.conf`.
+- **Despliegue y auto-deploy:** `/home/ubuntu/stacks/scripts/deploy.sh dianav2 [--tag <versión>] [--skip-build] [--dry-run]` requiere aprobación; respalda la DB, construye con tag, levanta sin `down`, valida salud/smoke y hace rollback a `.last_successful_tag`. Los cambios entran por PR a `dev` y llegan a `main` con el PR de release `dev` → `main` (ver «Flujo de ramas»); el merge a `main` dispara GitHub → Komodo → `autodeploy.sh dianav2` → `deploy.sh`. Si hay cambios locales sin commit en archivos versionados, el autodeploy aborta, así que deja el repo limpio antes de empujar. Las migraciones Alembic son one-way: el rollback restaura la imagen, no el esquema ni los datos. Pausa el auto-deploy editando `ENABLED_STACKS` en `/home/ubuntu/stacks/scripts/autodeploy.conf`.
 - **Respaldos:** antes de cambios manuales, confirma/crea un respaldo `pre-ajuste` en `/home/ubuntu/backups/pre-ajuste-<YYYY-MM-DD>/dianav2/`. `bot-backups.timer` corre diario 03:30 UTC y `bot-restore-test.timer` semanal domingo 04:30 UTC; `backup-databases.sh` cubre `dianav2`. Nunca borres ni muevas respaldos sin aprobación.
 - **Validaciones y tests:** `/home/ubuntu/stacks/scripts/check-all.sh` valida `compose config` y permisos de secretos; la suite unitaria del host es `.venv/bin/pytest tests/unit -m "not slow"` (desarrollo local, sin DB ni Telegram en vivo). Reporta PASS/FAIL/SKIP reales; no instales paquetes pesados ni modifiques lockfiles para correr checks.
 - **Referencias:** `docs/CONTENEDORES.md` (operación completa), `/home/ubuntu/stacks/AGENTS.md` (reglas de infraestructura), `/home/ubuntu/stacks/scripts/README.md`, `/home/ubuntu/repos/MIGRACION_SEGUNDA_OLA_RUNBOOK.md` y `/home/ubuntu/stacks/komodo/README.md`.
