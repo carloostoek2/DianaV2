@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "dev"]
   pull_request:
 
 concurrency:
@@ -13,8 +13,16 @@ jobs:
   unit:
     name: Unit tests
     runs-on: ubuntu-latest
+    env:
+      # Los tests de coordinación Whisper/FreeVC leen el launcher del repo hermano.
+      MULTIBOT2_SCRIPTS: ${{ github.workspace }}/multibot2/scripts
     steps:
       - uses: actions/checkout@v5
+      - name: Checkout multibot2 (launcher FreeVC compartido)
+        uses: actions/checkout@v5
+        with:
+          repository: carloostoek2/multibot2
+          path: multibot2
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"

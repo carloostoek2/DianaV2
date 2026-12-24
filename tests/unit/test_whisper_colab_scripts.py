@@ -11,12 +11,26 @@ import pytest
 
 DIANA_ROOT = Path(__file__).resolve().parents[2]
 DIANA_SCRIPTS = DIANA_ROOT / "scripts"
-MULTIBOT_SCRIPTS = Path("/home/ubuntu/repos/multibot2/scripts")
+# El launcher de FreeVC vive en el repo hermano multibot2 (comparte el lock de
+# GPU y la cuenta de Colab con Whisper). La ruta se puede fijar con
+# MULTIBOT2_SCRIPTS; si el checkout no está (CI sin el repo hermano, checkout
+# aislado), los tests que dependen de él se omiten en vez de fallar.
+MULTIBOT_SCRIPTS = Path(
+    os.environ.get("MULTIBOT2_SCRIPTS", str(DIANA_ROOT.parent / "multibot2" / "scripts"))
+)
 
 ARRANCAR_WHISPER = DIANA_SCRIPTS / "arrancar_whisper.sh"
 WHISPER_ONDEMAND = DIANA_SCRIPTS / "whisper_ondemand.sh"
 PARAR_WHISPER = DIANA_SCRIPTS / "parar_whisper.sh"
 ARRANCAR_FREEVC = MULTIBOT_SCRIPTS / "arrancar_freevc.sh"
+
+requiere_freevc = pytest.mark.skipif(
+    not ARRANCAR_FREEVC.is_file(),
+    reason=(
+        "requiere el repo hermano multibot2 en "
+        f"{MULTIBOT_SCRIPTS} (o MULTIBOT2_SCRIPTS)"
+    ),
+)
 
 WHISPER_SERVER = DIANA_SCRIPTS / "whisper_server.py"
 WHISPER_COLAB_START = DIANA_SCRIPTS / "whisper_colab_start.py"
@@ -25,7 +39,12 @@ WHISPER_SERVICE = DIANA_ROOT / "deploy" / "systemd" / "whisper-ondemand.service"
 
 @pytest.mark.parametrize(
     "script",
-    [ARRANCAR_WHISPER, WHISPER_ONDEMAND, PARAR_WHISPER, ARRANCAR_FREEVC],
+    [
+        ARRANCAR_WHISPER,
+        WHISPER_ONDEMAND,
+        PARAR_WHISPER,
+        pytest.param(ARRANCAR_FREEVC, marks=requiere_freevc),
+    ],
 )
 def test_shell_script_syntax(script: Path) -> None:
     assert script.is_file(), f"missing script: {script}"
@@ -105,6 +124,7 @@ def test_shared_gpu_lock_and_coordination_in_whisper_launcher() -> None:
     assert "TUNNEL_URL" in text
 
 
+@requiere_freevc
 def test_shared_gpu_lock_and_coordination_in_freevc_launcher() -> None:
     text = ARRANCAR_FREEVC.read_text(encoding="utf-8")
     assert "colab_gpu.lock" in text
@@ -149,6 +169,7 @@ def test_arrancar_whisper_help(tmp_path: Path) -> None:
     assert not (tmp_path / "freevc-colab").exists()
 
 
+@requiere_freevc
 def test_arrancar_freevc_help(tmp_path: Path) -> None:
     env = os.environ.copy()
     env["FREEVC_BASE_DIR"] = str(tmp_path / "freevc-colab")
