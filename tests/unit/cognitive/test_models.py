@@ -375,10 +375,10 @@ def test_comprehension_needs_profile_forced_round_trip() -> None:
 def test_analyst_input_and_history_message_shape() -> None:
     from diana.cognitive.models import AnalystInput, HistoryMessage
 
-    hist = HistoryMessage(autor="dueña", texto="hola", timestamp="2026-01-01T00:00:00Z")
+    hist = HistoryMessage(autor="Diana", texto="hola", timestamp="2026-01-01T00:00:00Z")
     inp = AnalystInput(turno_actual="¿precio?", historial_reciente=[hist])
     assert inp.turno_actual == "¿precio?"
-    assert inp.historial_reciente[0].autor == "dueña"
+    assert inp.historial_reciente[0].autor == "Diana"
     with pytest.raises(ValidationError):
         HistoryMessage(autor="bot", texto="x", timestamp="t")  # type: ignore[arg-type]
 

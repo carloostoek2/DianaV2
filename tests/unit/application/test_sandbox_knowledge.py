@@ -105,7 +105,7 @@ async def test_active_replaces_real_history_with_fixture() -> None:
     assert out["knowledge.history"] != real_history
     assert out["knowledge.history"] == [
         {"autor": "vip", "texto": "Terminé con mi novia hace poco", "timestamp": ""},
-        {"autor": "dueña", "texto": "no te preocupes amor, aquí estoy", "timestamp": ""},
+        {"autor": "Diana", "texto": "no te preocupes amor, aquí estoy", "timestamp": ""},
     ]
     # Original map not mutated
     assert retrieved["knowledge.history"] == real_history

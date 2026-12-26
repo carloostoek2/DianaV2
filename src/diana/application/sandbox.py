@@ -85,8 +85,9 @@ def parse_sandbox_catalog(raw: str | Mapping[str, Any]) -> dict[str, dict[str, A
                     continue
                 autor = str(turn.get("autor") or "").strip()
                 texto = str(turn.get("texto") or "").strip()
-                if autor in ("vip", "dueña") and texto:
-                    history.append({"autor": autor, "texto": texto})
+                if autor in ("vip", "Diana", "dueña") and texto:
+                    mapped_autor = "Diana" if autor == "dueña" else autor
+                    history.append({"autor": mapped_autor, "texto": texto})
         out[key] = {
             "label": label.strip(),
             "description": description.strip(),

@@ -14,10 +14,10 @@ from diana.cognitive.history_watermark import annotate_closed_no_reply_rows
 from diana.cognitive.models import Comprehension, IncomingTurn
 from diana.cognitive.ports import MessageHistoryPort
 
-# Local copy of Director vocabulary (vip|dueña). Do not import Director.
+# Local copy of Director vocabulary (vip|Diana). Do not import Director.
 _ROLE_TO_AUTOR: dict[str, str] = {
     "vip": "vip",
-    "owner": "dueña",
+    "owner": "Diana",
 }
 
 

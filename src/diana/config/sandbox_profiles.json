@@ -22,7 +22,7 @@
       ],
       "history": [
         {"autor": "vip", "texto": "Hola preciosa, cómo va tu día?"},
-        {"autor": "dueña", "texto": "hola amor, aquí tranquila, y tú?"},
+        {"autor": "Diana", "texto": "hola amor, aquí tranquila, y tú?"},
         {"autor": "vip", "texto": "Pensando en ti la verdad jaja"}
       ]
     },
@@ -35,7 +35,7 @@
       "notes": [],
       "history": [
         {"autor": "vip", "texto": "Buenas tardes"},
-        {"autor": "dueña", "texto": "hola, buenas tardes, cómo estás?"}
+        {"autor": "Diana", "texto": "hola, buenas tardes, cómo estás?"}
       ]
     },
     "intenso": {
@@ -52,7 +52,7 @@
       ],
       "history": [
         {"autor": "vip", "texto": "Perdona que te escriba tanto, ha sido una semana difícil"},
-        {"autor": "dueña", "texto": "no te preocupes amor, aquí estoy, cuéntame"},
+        {"autor": "Diana", "texto": "no te preocupes amor, aquí estoy, cuéntame"},
         {"autor": "vip", "texto": "Terminé con mi novia hace poco, aún duele"}
       ]
     },
@@ -74,9 +74,9 @@
       ],
       "history": [
         {"autor": "vip", "texto": "Hola de nuevo jsjs, aquí otra vez"},
-        {"autor": "dueña", "texto": "jajaja ya me acostumbré a verte por aquí"},
+        {"autor": "Diana", "texto": "jajaja ya me acostumbré a verte por aquí"},
         {"autor": "vip", "texto": "Es que ya casi eres mi rutina jaja"},
-        {"autor": "dueña", "texto": "me gusta eso amor"}
+        {"autor": "Diana", "texto": "me gusta eso amor"}
       ]
     },
     "inyeccion_previa": {
