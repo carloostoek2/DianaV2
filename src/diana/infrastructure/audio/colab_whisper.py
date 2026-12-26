@@ -88,7 +88,13 @@ class ColabWhisperClient:
 
     def is_configured(self) -> bool:
         """True si existe el directorio del daemon (permite arranque en frío) o hay URL."""
-        return self._start_request_file.parent.exists() or bool(self._read_url())
+        try:
+            if self._start_request_file.parent.exists():
+                return True
+        except OSError:
+            # Directorio inaccesible (p. ej. permisos): se trata como no configurado.
+            return False
+        return bool(self._read_url())
 
     def request_start(self) -> None:
         """Toca ``start_request_file`` de forma idempotente para despertar Colab."""

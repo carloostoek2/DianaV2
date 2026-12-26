@@ -152,7 +152,7 @@ class HistoryMessage(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    autor: Literal["vip", "dueña"]
+    autor: Literal["vip", "Diana"]
     texto: str
     timestamp: datetime | str
 

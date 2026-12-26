@@ -70,6 +70,10 @@ _PHONE_INTL_RE = re.compile(
 _HANDLE_RE = re.compile(r"(?<![A-Za-z0-9_])@[A-Za-z0-9_]{3,32}(?![A-Za-z0-9_])")
 # Maximal digit runs inside a card-shaped match (group boundaries).
 _DIGIT_RUN_RE = re.compile(r"\d+")
+# ISO timestamp seconds.microseconds (e.g. "2026-12-26T04:50:12.345678") must
+# never be mistaken for a phone number.
+_ISO_TS_PREFIX_RE = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:$")
+_TS_SECONDS_FRAC_RE = re.compile(r"^\d{2}\.\d{3,9}$")
 
 
 @dataclass(frozen=True)
@@ -206,6 +210,11 @@ def mask_pii(text: str) -> MaskResult:
             nonlocal count
             value = match.group(0)
             remainder = ""
+            if label == "telefono":
+                if _TS_SECONDS_FRAC_RE.match(value) and _ISO_TS_PREFIX_RE.search(
+                    masked[: match.start()]
+                ):
+                    return value
             if label == "tarjeta":
                 split = _split_valid_card(value)
                 if split is None:

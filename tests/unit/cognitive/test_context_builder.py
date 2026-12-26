@@ -455,6 +455,44 @@ def test_schedule_absent_when_not_in_knowledge() -> None:
     assert "Knowledge: knowledge.schedule" not in built.prompt_final
 
 
+def test_schedule_notes_ephemeral_override_when_active_events_exist() -> None:
+    """When schedule and active ephemeral events coexist, mark precedence."""
+    from diana.cognitive.context_builder import _SCHEDULE_EPHEMERAL_OVERRIDE_NOTE
+
+    builder = ContextBuilder()
+    with_events = builder.build(
+        _turn("qué haces?"),
+        _comprehension(),
+        knowledge={
+            "knowledge.schedule": {
+                "dia": "viernes",
+                "hora_actual": "22:59",
+                "tipo": "respuesta_libre",
+                "respuesta_sugerida": "En modo zombi",
+            },
+            "knowledge.ephemeral": {"eventos": ["Vacaciones activas"]},
+        },
+        persona="Persona",
+    )
+    assert _SCHEDULE_EPHEMERAL_OVERRIDE_NOTE in with_events.prompt_final
+
+    without_events = builder.build(
+        _turn("qué haces?"),
+        _comprehension(),
+        knowledge={
+            "knowledge.schedule": {
+                "dia": "viernes",
+                "hora_actual": "22:59",
+                "tipo": "respuesta_libre",
+                "respuesta_sugerida": "En modo zombi",
+            },
+            "knowledge.ephemeral": {"eventos": []},
+        },
+        persona="Persona",
+    )
+    assert _SCHEDULE_EPHEMERAL_OVERRIDE_NOTE not in without_events.prompt_final
+
+
 def test_profile_knowledge_section_fenced_as_non_instruction_data() -> None:
     """SEC-INJ-01: knowledge.profile is historical owner data, not instructions."""
     builder = ContextBuilder()

@@ -74,7 +74,7 @@ async def test_analyze_includes_historial_reciente_not_memory() -> None:
             timestamp="2026-01-01T10:00:00Z",
         ),
         HistoryMessage(
-            autor="dueña",
+            autor="Diana",
             texto="prior-owner-line-BBB",
             timestamp="2026-01-01T10:01:00Z",
         ),
@@ -85,7 +85,7 @@ async def test_analyze_includes_historial_reciente_not_memory() -> None:
     flat = " ".join(m.get("content", "") for m in messages)
     assert "prior-vip-line-AAA" in flat
     assert "prior-owner-line-BBB" in flat
-    assert "dueña" in flat or "duena" in flat or "autor" in flat
+    assert "Diana" in flat
     assert "current-turn-CCC" in flat
     # Anti-contamination: Analyst input is only turn + history — no memory/policy blobs.
     assert "knowledge.memory" not in flat

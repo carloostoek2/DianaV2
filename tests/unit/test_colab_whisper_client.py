@@ -56,6 +56,24 @@ def test_is_configured_checks_parent_dir_or_url(tmp_path: Path) -> None:
     assert client_dir.is_configured() is True
 
 
+def test_is_configured_false_si_el_directorio_no_es_accesible(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un directorio sin permisos de stat no debe tumbar build_app()."""
+    client = ColabWhisperClient(
+        url_file=tmp_path / "url.txt",
+        api_key_file=tmp_path / "api_key",
+        start_request_file=tmp_path / "start_request",
+        state_file=tmp_path / "state",
+    )
+
+    def _deny(self: Path, *args: object, **kwargs: object) -> bool:
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "exists", _deny)
+    assert client.is_configured() is False
+
+
 @pytest.mark.asyncio
 async def test_health_ok_and_api_key_header(tmp_path: Path) -> None:
     (tmp_path / "url.txt").write_text("https://colab.example.com/\n", encoding="utf-8")

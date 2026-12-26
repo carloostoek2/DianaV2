@@ -25,6 +25,16 @@ DEFAULT_EXAMPLES_THRESHOLD = 0.50
 DEFAULT_EXAMPLES_LIMIT = 5
 
 
+def _format_example(row: dict[str, Any]) -> str:
+    """Format a standard example cleanly without empty/duplicated drafts."""
+    turn_text = row["turn_text"]
+    draft_text = row.get("draft_text") or ""
+    corrected_text = row["corrected_text"]
+    if not draft_text.strip() or draft_text.strip() == corrected_text.strip():
+        return f"VIP: {turn_text} | Diana: {corrected_text}"
+    return f"Turn: {turn_text} | Draft: {draft_text} | Corrected: {corrected_text}"
+
+
 class ExamplesRetriever:
     """Curated example retriever. Always appends a matching counter-example when one exists."""
 
@@ -60,11 +70,7 @@ class ExamplesRetriever:
             vip_id=turn.vip_id,
         )
 
-        out: list[str] = []
-        for row in rows:
-            out.append(
-                f"Turn: {row['turn_text']} | Draft: {row['draft_text']} | Corrected: {row['corrected_text']}"
-            )
+        out: list[str] = [_format_example(row) for row in rows]
 
         counter_rows = await self._repo.find_by_similarity(
             embedding,

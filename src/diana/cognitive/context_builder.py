@@ -176,6 +176,20 @@ class ContextBuilder:
         return "\n".join(parts).lstrip("\n")
 
 
+_SCHEDULE_EPHEMERAL_OVERRIDE_NOTE = (
+    "(Nota: hay un evento temporal activo en knowledge.ephemeral; "
+    "si se contradicen, manda el evento temporal.)"
+)
+
+
+def _has_active_ephemeral_events(knowledge: dict[str, Any | None]) -> bool:
+    ephemeral = knowledge.get(_EPHEMERAL_KNOWLEDGE)
+    if not isinstance(ephemeral, dict):
+        return False
+    eventos = ephemeral.get("eventos")
+    return isinstance(eventos, list) and any(bool(e) for e in eventos)
+
+
 def _knowledge_section_parts(
     knowledge: dict[str, Any | None],
     only: Collection[str] | None = None,
@@ -189,6 +203,7 @@ def _knowledge_section_parts(
     parts: list[str] = []
     included: list[str] = []
     only_set = set(only) if only is not None else None
+    has_ephemeral_events = _has_active_ephemeral_events(knowledge)
     for name in _KNOWLEDGE_EMISSION_ORDER:
         if name not in knowledge:
             continue
@@ -197,9 +212,12 @@ def _knowledge_section_parts(
         value = knowledge[name]
         if is_null_like(value):
             continue
+        body = _format_knowledge_body(name, value)
+        if name == _SCHEDULE_KNOWLEDGE and has_ephemeral_events:
+            body = f"{body}\n{_SCHEDULE_EPHEMERAL_OVERRIDE_NOTE}"
         parts.append("")
         parts.append(f"## Knowledge: {name}")
-        parts.append(_format_knowledge_body(name, value))
+        parts.append(body)
         included.append(name)
     return parts, included
 
