@@ -96,7 +96,7 @@ async def test_history_retriever_empty_chat_returns_empty_list_not_none() -> Non
 
 
 @pytest.mark.asyncio
-async def test_history_retriever_maps_owner_to_duena() -> None:
+async def test_history_retriever_maps_owner_to_diana() -> None:
     port = InMemoryMessageHistory(
         {
             10: [
@@ -106,7 +106,7 @@ async def test_history_retriever_maps_owner_to_duena() -> None:
     )
     retriever = HistoryRetriever(port)
     result = await retriever.fetch(_turn(10), _comprehension())
-    assert result == [{"autor": "dueña", "texto": "hola VIP", "timestamp": "t1"}]
+    assert result == [{"autor": "Diana", "texto": "hola VIP", "timestamp": "t1"}]
 
 
 @pytest.mark.asyncio
@@ -700,6 +700,38 @@ async def test_examples_retriever_formats_results() -> None:
     assert second.kwargs.get("limit") == 1
     assert first.kwargs.get("vip_id") is None
     assert second.kwargs.get("vip_id") is None
+
+
+@pytest.mark.asyncio
+async def test_examples_retriever_formats_empty_and_identical_drafts_cleanly() -> None:
+    from unittest.mock import AsyncMock, MagicMock
+
+    embed = MagicMock()
+    embed.embed = AsyncMock(return_value=[0.1] * 384)
+    repo = AsyncMock()
+    repo.find_by_similarity = AsyncMock(
+        side_effect=[
+            [
+                {
+                    "turn_text": "Hola hermosa",
+                    "draft_text": "",
+                    "corrected_text": "Hola amor buen día",
+                },
+                {
+                    "turn_text": "Estaré pendiente",
+                    "draft_text": "Va, aquí ando",
+                    "corrected_text": "Va, aquí ando",
+                },
+            ],
+            [],
+        ]
+    )
+    retriever = ExamplesRetriever(embedding_service=embed, repo=repo)
+    result = await retriever.fetch(_turn(), _comprehension())
+    assert result == [
+        "VIP: Hola hermosa | Diana: Hola amor buen día",
+        "VIP: Estaré pendiente | Diana: Va, aquí ando",
+    ]
 
 
 @pytest.mark.asyncio
@@ -1585,7 +1617,7 @@ async def test_history_retriever_collapses_album_into_one_line() -> None:
     result = await retriever.fetch(_turn(100), _comprehension())
     assert len(result) == 1
     assert result[0]["texto"] == "[imagen parte de álbum ×4]"
-    assert result[0]["autor"] == "dueña"
+    assert result[0]["autor"] == "Diana"
 
 
 @pytest.mark.asyncio
@@ -1621,7 +1653,7 @@ async def test_history_retriever_annotates_closed_no_reply_watermark() -> None:
     marked_result = await retriever.fetch(marked_turn, _comprehension())
     assert [(row["autor"], row["texto"]) for row in marked_result] == [
         ("vip", "gracias"),
-        ("dueña", CLOSED_REACTION_MARKER),
+        ("Diana", CLOSED_REACTION_MARKER),
         ("vip", "oye pregunta"),
     ]
 

@@ -179,6 +179,28 @@ def test_short_dates_and_amounts_not_masked() -> None:
     assert result.masked == text
 
 
+@pytest.mark.parametrize(
+    "ts",
+    [
+        "2026-12-26T04:50:12.345678+00:00",
+        "2026-12-26 04:50:12.345678+00:00",
+        "2026-12-26T04:50:12.123456Z",
+        "2026-12-26T04:50:00.999999+00:00",
+    ],
+)
+def test_iso_timestamps_with_microseconds_not_masked_as_phone(ts: str) -> None:
+    text = f'{{"waiting_for_reply_since": "{ts}"}}'
+    result = mask_pii(text)
+    assert result.masked == text
+    assert result.stats == {}
+
+
+def test_real_phone_after_colon_is_still_masked() -> None:
+    result = mask_pii("tel:5512345678")
+    assert result.masked == "tel:[telefono]"
+    assert result.stats == {"telefono": 1}
+
+
 def test_non_luhn_digit_run_not_card() -> None:
     # Luhn-invalid 16-digit run must not be labeled a card.
     result = mask_pii("referencia 1234567890123456")

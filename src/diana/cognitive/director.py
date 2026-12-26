@@ -103,7 +103,7 @@ _REDRAFT_REMINDER = (
 # Port/DB role vocabulary → contract autor (bot and unknown roles are excluded).
 _ROLE_TO_AUTOR: dict[str, str] = {
     "vip": "vip",
-    "owner": "dueña",
+    "owner": "Diana",
 }
 
 # Channel-aware fallback for an atencion turn when the live catalog is

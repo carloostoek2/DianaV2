@@ -670,7 +670,7 @@ async def test_director_passes_historial_to_analyst() -> None:
     flat = " ".join(m.get("content", "") for m in analyst_messages)
     assert "hist-vip-XYZ" in flat
     assert "hist-owner-UVW" in flat
-    assert "dueña" in flat  # owner → dueña mapping
+    assert "Diana" in flat  # owner → Diana mapping
     assert "hist-bot-SHOULD-ABSENT" not in flat
     assert "current-msg" in flat
 
@@ -925,7 +925,7 @@ async def test_director_historial_excludes_unknown_roles_and_other_chats() -> No
     flat = " ".join(m.get("content", "") for m in llm.calls[0][1]["messages"])
     assert "from-42" in flat
     assert "owner-42" in flat
-    assert "dueña" in flat
+    assert "Diana" in flat
     assert "bot-42" not in flat
     assert "system-42-ABSENT" not in flat
     assert "assistant-42-ABSENT" not in flat
@@ -945,7 +945,7 @@ def test_map_history_messages_edge_coercion() -> None:
     assert mapped[0].autor == "vip"
     assert mapped[0].texto == ""
     assert mapped[0].timestamp == ""
-    assert mapped[1].autor == "dueña"
+    assert mapped[1].autor == "Diana"
     assert mapped[1].texto == "ok"
     assert mapped[1].timestamp == "12345"
 
@@ -3250,9 +3250,9 @@ async def test_build_analyst_input_keeps_closed_no_reply_row_with_marker() -> No
     )
 
     assert [(m.autor, m.texto) for m in analyst_input.historial_reciente] == [
-        ("dueña", "descansa amor"),
+        ("Diana", "descansa amor"),
         ("vip", "gracias linda"),
-        ("dueña", CLOSED_REACTION_MARKER),
+        ("Diana", CLOSED_REACTION_MARKER),
     ]
     assert analyst_input.turno_actual == "oye te pregunto algo"
     assert last_out_text == "descansa amor"
